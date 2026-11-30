@@ -1,0 +1,15 @@
+@import "tailwindcss";
+body { font-family: 'Baloo 2', system-ui, sans-serif; color: #fff7ed; min-height: 100dvh; overscroll-behavior: none;
+  background: radial-gradient(circle at 80% 0%, #7c2d12, transparent 55%), radial-gradient(circle at 0% 100%, #831843, transparent 50%), #170b16; }
+.glass { background: rgb(255 255 255 / .08); border: 1px solid rgb(255 255 255 / .15); backdrop-filter: blur(14px); border-radius: 1.25rem; }
+.btn { background: linear-gradient(100deg, #fb923c, #e11d48); border: 1px solid transparent; border-radius: 1rem; padding: .7rem 1.2rem;
+  font-weight: 800; color: #fff; transition: transform .15s; }
+.btn:active { transform: scale(.96); }
+.btn:disabled { background: rgb(255 255 255 / .1); border-color: rgb(255 255 255 / .18); color: rgb(255 255 255 / .6); transform: none; }
+.field { background: rgb(255 255 255 / .1); border: 1px solid rgb(255 255 255 / .2); color: #fff; border-radius: 1rem;
+  padding: .7rem 1rem; font-size: 1.25rem; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+.field::placeholder { color: rgb(255 255 255 / .5); }
+.field:focus { outline: none; border-color: #fb923c; box-shadow: 0 0 0 3px rgb(251 146 60 / .25); }
+.pop-in { animation: pop .45s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pop-in { animation: none; } }
