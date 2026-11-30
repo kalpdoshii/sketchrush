@@ -3,9 +3,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import DrawingCanvas from './DrawingCanvas.jsx';
 import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
-import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic } from './sound.js';
+import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer } from './sound.js';
 
-const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12 };
+const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20 };
 
 export default function TVView() {
   const [s] = useGame();
@@ -24,8 +24,18 @@ export default function TVView() {
       setReacts(list => [...list.slice(-14), { ...r, left }]);
       setTimeout(() => setReacts(list => list.filter(x => x.id !== r.id)), 2700);
     };
+    const onTaunt = ({ id, kind, name }) => {
+      if (kind === 'drum') playDrumroll();
+      else if (kind === 'rimshot') playRimshot();
+      else playBuzzer();
+      const emoji = kind === 'drum' ? '🥁' : kind === 'rimshot' ? '😂' : '🚨';
+      const left = 20 + Math.random() * 60;
+      setReacts(list => [...list.slice(-14), { id, emoji, name, left }]);
+      setTimeout(() => setReacts(list => list.filter(x => x.id !== id)), 2700);
+    };
     socket.on('react', onReact);
-    return () => socket.off('react', onReact);
+    socket.on('taunt', onTaunt);
+    return () => { socket.off('react', onReact); socket.off('taunt', onTaunt); };
   }, []);
 
   const secs = s ? Math.ceil(ms / 1000) : 0;
@@ -53,9 +63,11 @@ export default function TVView() {
   const urgent = s.phase === 'DRAWING' && secs <= 10;
   const byId = Object.fromEntries(s.players.map(p => [p.id, p]));
   const drawer = byId[s.drawerId];
+  const coDrawer = s.coDrawerId ? byId[s.coDrawerId] : null;
+  const drawerLabel = coDrawer ? `${drawer?.name} & ${coDrawer.name}` : drawer?.name;
   const url = `${window.location.origin}/play/${s.code}`;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
-  const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE';
+  const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE', spyVote = s.phase === 'SPY_VOTE', relay = s.phase.startsWith('RELAY_');
   const toggleMute = () => { unlockAudio(); const next = !muted; setMuted(next); setMuteUI(next); if (next) stopMusic(); };
   const toggleMusic = () => { unlockAudio(); const next = !musicOff; setMusicMuted(next); setMusicUI(next); };
   const blazeScore = s.teamMode ? s.players.filter(p => p.team === 'orange').reduce((a, b) => a + b.score, 0) : 0;
@@ -72,6 +84,49 @@ export default function TVView() {
         <p className="text-[1.8vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start the game.'}</p>
       </div>
     </div>);
+  else if (spyVote) stage = (
+    <div className="w-full h-full flex flex-col items-center justify-center gap-[1vw] p-[2vw] rounded-2xl bg-black/35 border border-white/10 text-center">
+      <h1 className="text-[3.5vw] font-extrabold text-amber-300">🕵️ Who is the Undercover Spy?</h1>
+      <p className="text-[1.8vw] text-white/75">Vote on your phone! Catch the Spy for +100 pts each.</p>
+    </div>
+  );
+  else if (relay) stage = (
+    <div className="w-full h-full flex flex-col items-center justify-center gap-[1.2vw] p-[1.5vw] rounded-2xl bg-black/30 border border-white/10">
+      {s.phase === 'RELAY_DRAW' && (
+        <div className="text-center space-y-[.8vw]">
+          <h1 className="text-[3.5vw] font-extrabold text-orange-300">🎭 Relay Mode: Draw!</h1>
+          <p className="text-[1.8vw] text-white/75">Everyone is drawing their secret word on their phone…</p>
+        </div>
+      )}
+      {s.phase === 'RELAY_GUESS' && (
+        <div className="text-center space-y-[.8vw]">
+          <h1 className="text-[3.5vw] font-extrabold text-amber-300">🎭 Drawings Rotated!</h1>
+          <p className="text-[1.8vw] text-white/75">Look at your phone and guess what the previous player drew!</p>
+        </div>
+      )}
+      {s.phase === 'RELAY_REVEAL' && (
+        <>
+          <h1 className="text-[2.6vw] font-extrabold text-orange-300 leading-none">🎭 Relay Chains</h1>
+          <div className="w-full flex-1 min-h-0 grid grid-cols-2 md:grid-cols-3 gap-[1vw] overflow-y-auto items-center">
+            {s.relayChains?.map((ch, idx) => (
+              <div key={idx} className="rounded-2xl bg-black/45 border border-white/15 p-[.8vw] flex flex-col gap-[.5vw]">
+                <div className="text-[1.1vw] flex items-center justify-between">
+                  <span className="text-white/60">Prompt by {ch.items[0]?.by}</span>
+                  <span className="font-extrabold text-emerald-300">“{ch.items[0]?.text}”</span>
+                </div>
+                <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
+                  <DrawingCanvas fit strokes={ch.items[1]?.strokes || []} />
+                </div>
+                <div className="text-[1.15vw] text-center font-bold">
+                  Guessed: <span className="text-orange-300">“{ch.items[2]?.text}”</span> <span className="text-white/50 text-[.95vw]">({ch.items[2]?.by})</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
   else if (voting) stage = (
     <div className="w-full h-full flex flex-col items-center justify-center gap-[1.2vw] p-[1.5vw] rounded-2xl bg-black/30 border border-white/10">
       <div className="text-center">
@@ -229,10 +284,15 @@ export default function TVView() {
                   </div>))}
               </div>
               {!s.correct.length && <p className="text-[2.2vw]">Nobody guessed it.</p>}
+              {s.spyResult && (
+                <p className={`mt-[.6vw] text-[1.8vw] font-extrabold ${s.spyResult.caught ? 'text-emerald-300' : 'text-rose-300'}`}>
+                  🕵️ Spy ({s.spyResult.spyName}) was {s.spyResult.caught ? 'CAUGHT! (+100 each)' : 'NOT caught! (+150 Spy)'}
+                </p>
+              )}
               {drawer && (
                 <div className="mt-[1vw] flex items-center gap-[.8vw] text-[1.9vw]">
                   <PencilIcon className="w-[2vw]" /><Avatar id={drawer.avatar} className="w-[3vw] h-[3vw]" />
-                  <b>{drawer.name}</b><span className="pl-[1vw] text-orange-300 font-extrabold">+{s.drawerPoints}</span>
+                  <b>{drawerLabel}</b><span className="pl-[1vw] text-orange-300 font-extrabold">+{s.drawerPoints}</span>
                 </div>)}
             </>)}
         </div>)}
@@ -280,7 +340,7 @@ export default function TVView() {
       )}
 
       <div className="flex-1 min-h-0 flex gap-4 relative">
-        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting ? 'w-full' : ''}`}>{stage}</section>
+        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || spyVote ? 'w-full' : ''}`}>{stage}</section>
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-50">
           {reacts.map(r => (
             <div key={r.id} style={{ left: `${r.left}%` }}
@@ -302,7 +362,7 @@ export default function TVView() {
                 </div>))}
             </div>
           </aside>)}
-        {!lobby && !over && !voting && (
+        {!lobby && !over && !voting && !relay && !spyVote && (
           <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col justify-end gap-[.5vw] text-[1.4vw]">
             {!s.feed.length && <p className="opacity-60">Guesses appear here.</p>}
             {s.feed.map(f => f.ok ? (
@@ -318,16 +378,17 @@ export default function TVView() {
           </aside>)}
       </div>
 
-      {!lobby && !over && !voting && (
+      {!lobby && !over && !voting && !relay && !spyVote && (
         <footer className="shrink-0 h-[min(15vh,8.4vw)] rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center gap-[.6vw] px-[.8vw]">
           {s.players.map(p => (
             <div key={p.id} className={`flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center ${p.online ? '' : 'opacity-40'}`}>
               <div className="relative">
-                <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : ''}`} />
+                <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : ''}`} />
                 {p.id === s.hostId && <CrownIcon className="absolute top-[-0.9vw] left-[-0.6vw] w-[1.7vw]" />}
-                {p.id === s.drawerId && <span className="absolute bottom-[-0.2vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-orange-500"><PencilIcon className="w-[1vw]" /></span>}
+                {(p.id === s.drawerId || p.id === s.coDrawerId) && <span className="absolute bottom-[-0.2vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-orange-500"><PencilIcon className="w-[1vw]" /></span>}
                 {p.guessed && <span className="absolute top-[-0.3vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-emerald-500 text-white"><CheckIcon className="w-[1vw]" /></span>}
-                {p.streak >= 2 && <span className="absolute -bottom-[.3vw] -left-[.7vw] rounded-full bg-rose-500 px-[.35vw] text-[.85vw] font-extrabold leading-tight">🔥{p.streak}</span>}
+                {p.streak >= 2 && <span className="absolute bottom-[-0.3vw] left-[-0.7vw] rounded-full bg-rose-500 px-[.35vw] text-[.85vw] font-extrabold leading-tight">🔥{p.streak}</span>}
+                {p.bet && !p.guessed && <span className="absolute -top-[.3vw] -left-[.7vw] text-[1.1vw] leading-none">🎯</span>}
               </div>
               <p className="text-[1.1vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
               <p className="text-[1.1vw] text-orange-300 font-extrabold leading-tight">{p.score}</p>

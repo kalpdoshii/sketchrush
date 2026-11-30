@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DrawingCanvas, { THEMES, downloadDrawingPng } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
@@ -6,6 +6,7 @@ import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 const COLORS = ['#111111', '#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7', '#92400e'];
 const SIZES = [0.008, 0.02, 0.045];
 const REACTIONS = ['😂', '🔥', '👏', '🤯', '❤️', '🎨'];
+const STAMPS = ['👀', '⭐', '💥', '❤️', '👑'];
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
 const tool = on => `h-10 rounded-2xl border bg-white/10 grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
@@ -25,12 +26,19 @@ export default function MobileController({ initialCode }) {
   const [fillMode, setFillMode] = useState(false);
   const [mirror, setMirror] = useState(false);
   const [shape, setShape] = useState('free');
+  const [stamp, setStamp] = useState(null);
   const [rounds, setRounds] = useState(2);
   const [chaos, setChaos] = useState(false);
   const [teamMode, setTeamMode] = useState(false);
+  const [coopMode, setCoopMode] = useState(false);
+  const [relayMode, setRelayMode] = useState(false);
+  const [spyMode, setSpyMode] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [customOnly, setCustomOnly] = useState(false);
   const [customWord, setCustomWord] = useState('');
   const [customMsg, setCustomMsg] = useState('');
+  const [relayGuessText, setRelayGuessText] = useState('');
+  const relayRef = useRef([]);
   const secs = useSeconds(s?.deadline);
   const turnKey = s ? `${s.round}-${s.turn}` : '';
 
@@ -93,7 +101,7 @@ export default function MobileController({ initialCode }) {
     </form>);
 
   const me = s.players.find(p => p.id === s.you);
-  const host = s.hostId === s.you, drawing = s.drawerId === s.you;
+  const host = s.hostId === s.you, drawing = s.drawerId === s.you || s.coDrawerId === s.you;
   const drawer = s.players.find(p => p.id === s.drawerId);
   const count = s.players.filter(p => p.online).length;
   const rank = [...s.players].sort((a, b) => b.score - a.score).findIndex(p => p.id === s.you) + 1;
@@ -112,6 +120,17 @@ export default function MobileController({ initialCode }) {
       else { setCustomWord(''); setCustomMsg('Added!'); setTimeout(() => setCustomMsg(''), 1500); }
     });
   };
+  const copyInvite = () => {
+    navigator.clipboard?.writeText(`${window.location.origin}/play/${s.code}`).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+  const inviteBtn = (
+    <button type="button" onClick={copyInvite}
+      className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-orange-200">
+      {copied ? '✅ Invite Link Copied!' : '🔗 Copy Invite Link'}
+    </button>
+  );
   const secretWordBox = (
     <form onSubmit={submitCustom} className="w-full space-y-1.5 pt-1">
       <div className="flex gap-2">
@@ -133,28 +152,81 @@ export default function MobileController({ initialCode }) {
       <p>Rounds</p>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
         <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-2xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n}</button>))}</div>
-      <button type="button" onClick={() => setChaos(c => !c)}
-        className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-        ⚡ Chaos Mode (50pt Sabotages): {chaos ? 'ON' : 'OFF'}
-      </button>
-      <button type="button" onClick={() => setTeamMode(t => !t)}
-        className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-        ⚔️ Team Battle (Blaze vs Frost): {teamMode ? 'ON' : 'OFF'}
-      </button>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button type="button" onClick={() => setChaos(c => !c)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          ⚡ Chaos: {chaos ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setTeamMode(t => !t)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          ⚔️ Teams: {teamMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setCoopMode(c => !c)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${coopMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🤝 Co-Op: {coopMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setRelayMode(r => !r)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${relayMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🎭 Relay: {relayMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setSpyMode(s => !s)}
+          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🕵️ Undercover Spy Mode: {spyMode ? 'ON' : 'OFF'}
+        </button>
+      </div>
       {s.customCount >= 3 && (
         <button type="button" onClick={() => setCustomOnly(v => !v)}
-          className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          className={`w-full rounded-2xl border py-1.5 px-3 text-xs font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
           📝 Words: {customOnly ? 'Custom Only' : 'Mixed (Built-in + Custom)'}
         </button>
       )}
       {secretWordBox}
-      <button className="btn w-full text-2xl" disabled={count < 2} onClick={() => socket.emit('game:start', { rounds, chaos, customOnly, teamMode })}>Start Game</button>
-      <p>{count} of 10 players joined</p>
+      {inviteBtn}
+      <div className="flex gap-2">
+        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= 10}
+          className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
+          🤖 +Bot
+        </button>
+        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode }); }}>Start Game</button>
+      </div>
+      <p className="text-xs opacity-75">{count} of 10 players joined</p>
     </div>
   ) : (
     <div className="m-auto w-full text-center space-y-4">
       {wait('You’re in!', 'Waiting for the host to start.')}
       {secretWordBox}
+      {inviteBtn}
+    </div>
+  );
+  else if (s.phase === 'RELAY_DRAW') body = s.relayDone ? wait('Submitted!', 'Waiting for other players to finish drawing.') : (
+    <div className="flex-1 min-h-0 flex flex-col justify-center gap-2">
+      <p className="text-center text-xl">🎭 Draw: <b>{s.relayPrompt}</b></p>
+      <DrawingCanvas className="w-full max-w-[44dvh] mx-auto" localRef={relayRef} brush={{ color: color === 'rainbow' ? '#f97316' : color, size }} />
+      <div className="grid grid-cols-8 gap-1.5 px-1">{COLORS.map(c => (
+        <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
+          className={`aspect-square rounded-full border-2 ${color === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+      <button className="btn w-full text-lg" onClick={() => { socket.emit('relay:draw', { strokes: relayRef.current }); relayRef.current = []; }}>
+        Submit Drawing
+      </button>
+    </div>
+  );
+  else if (s.phase === 'RELAY_GUESS') body = s.relayDone ? wait('Guess Locked!', 'Waiting for others…') : (
+    <form onSubmit={e => { e.preventDefault(); if (!relayGuessText.trim()) return; socket.emit('relay:guess', { text: relayGuessText }); setRelayGuessText(''); }}
+      className="flex-1 min-h-0 flex flex-col justify-center gap-3">
+      <p className="text-center text-lg font-bold">🎭 What is this drawing?</p>
+      <div className="w-full max-w-[40dvh] mx-auto aspect-4/3 rounded-2xl overflow-hidden bg-white">
+        <DrawingCanvas fit strokes={s.relayArt?.strokes || []} />
+      </div>
+      <div className="flex gap-2">
+        <input className="field flex-1" placeholder="Your guess..." maxLength={40} value={relayGuessText} onChange={e => setRelayGuessText(e.target.value)} />
+        <button className="btn" disabled={!relayGuessText.trim()}>Send</button>
+      </div>
+    </form>
+  );
+  else if (s.phase === 'RELAY_REVEAL') body = (
+    <div className="m-auto flex flex-col items-center gap-4 text-center">
+      {wait('🎭 Relay Reveal!', 'Watch the TV for the hilarious chains!')}
+      {host && <button className="btn" onClick={() => socket.emit('relay:done')}>Finish</button>}
     </div>
   );
   else if (s.phase === 'ART_VOTE') body = (
@@ -198,12 +270,45 @@ export default function MobileController({ initialCode }) {
           </button>))}
       </div>
     </div>);
+  else if (s.phase === 'SPY_VOTE') body = (
+    <div className="m-auto w-full space-y-3 text-center">
+      <h2 className="text-2xl font-extrabold text-amber-300">🕵️ Who is the Spy?</h2>
+      {s.spyVoted ? (
+        <p className="rounded-2xl bg-emerald-600/80 p-4 text-xl font-bold">Vote locked! Watch the TV.</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {s.players.filter(p => !p.isBot && p.id !== s.drawerId && p.id !== s.coDrawerId).map(p => (
+            <button key={p.id} type="button" onClick={() => socket.emit('spy:vote', { targetId: p.id })}
+              className="btn text-base py-2 truncate">
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   else if (s.phase === 'WORD_SELECTION') body = drawing ? (
     <div className="m-auto w-full space-y-3">
       <h2 className="text-2xl font-bold text-center">Pick a word to draw</h2>
       {s.choices?.map(w => <button key={w} className="btn w-full text-2xl" onClick={() => socket.emit('word:choose', { word: w })}>{w}</button>)}
     </div>
-  ) : wait('Get ready', `${drawer?.name} is choosing a word.`);
+  ) : (
+    <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
+      {wait('Get ready', `${drawer?.name} is choosing a word.`)}
+      {(me?.score ?? 0) >= 50 && (
+        s.betPlaced ? (
+          <p className="rounded-full bg-amber-500/20 border border-amber-400/40 px-4 py-1.5 text-sm font-extrabold text-amber-200">
+            🎯 50pt Bet Locked! Guess in &lt;20s for 3x!
+          </p>
+        ) : (
+          <button type="button" onClick={() => socket.emit('bet:place')}
+            className="rounded-full bg-amber-500/25 border border-amber-400/60 px-4 py-2 text-sm font-extrabold text-amber-200 active:scale-95 transition">
+            🎯 Bet 50 pts (Win +150 if &lt;20s!)
+          </button>
+        )
+      )}
+    </div>
+  );
   else if (drawing) {
     const activeTheme = s.theme || 'white';
     const palette = [...(activeTheme === 'white' ? COLORS : ['#ffffff', ...COLORS.slice(1)]), 'rainbow'];
@@ -226,25 +331,30 @@ export default function MobileController({ initialCode }) {
           ⚡ {s.sabotage.by} hit you with {s.sabotage.type === 'flip' ? '🙃 Flip!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : '🤏 Tiny Brush!'}
         </p>
       )}
-      <DrawingCanvas className="w-full max-w-[40dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape}
+      <DrawingCanvas className="w-full max-w-[38dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape} stamp={stamp}
         flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
         brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
       <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
-        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && activeColor === c} onClick={() => { setColor(c); setEraser(false); }}
+        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); }}
           style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
-          className={`aspect-square rounded-full border-2 ${!eraser && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+          className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+      <div className="grid grid-cols-5 gap-1">
+        {STAMPS.map(em => (
+          <button key={em} type="button" onClick={() => { setStamp(st => st === em ? null : em); setFillMode(false); setEraser(false); }}
+            className={tool(stamp === em)}>{em}</button>))}
+      </div>
       <div className="grid grid-cols-4 gap-1.5">
         {[['free', '✏️'], ['line', '📏'], ['circle', '⭕'], ['box', '⬜']].map(([sh, ic]) => (
-          <button key={sh} type="button" onClick={() => { setShape(sh); setFillMode(false); setEraser(false); }} className={tool(!fillMode && !eraser && shape === sh)}>
+          <button key={sh} type="button" onClick={() => { setShape(sh); setFillMode(false); setEraser(false); setStamp(null); }} className={tool(!fillMode && !eraser && !stamp && shape === sh)}>
             {ic}
           </button>))}
         {SIZES.map((z, i) => (
-          <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={!fillMode && size === z}
-            onClick={() => { setSize(z); setFillMode(false); }} className={tool(!fillMode && size === z)}>
+          <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={!fillMode && !stamp && size === z}
+            onClick={() => { setSize(z); setFillMode(false); setStamp(null); }} className={tool(!fillMode && !stamp && size === z)}>
             <span className="rounded-full bg-white" style={{ width: 6 + i * 7, height: 6 + i * 7 }} /></button>))}
-        <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); }}>Fill</button>
+        <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); setStamp(null); }}>Fill</button>
         <button className={tool(mirror)} onClick={() => setMirror(m => !m)}>🪞</button>
-        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); setShape('free'); }}>Eraser</button>
+        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); setShape('free'); setStamp(null); }}>Eraser</button>
         <button className={tool(false)} disabled={s.hintUsed} onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
         <div className="grid grid-cols-2 gap-1">
           <button className={tool(false)} onClick={() => socket.emit('draw:undo')}>↩</button>
@@ -257,6 +367,11 @@ export default function MobileController({ initialCode }) {
     <div className="flex-1 min-h-0 flex flex-col gap-3 text-center">
       <div>
         <p className="text-white/70">{drawer?.name} is drawing. Watch the TV.</p>
+        {s.isSpy && (
+          <p className="text-xs font-extrabold text-amber-300 bg-amber-500/20 border border-amber-400/40 rounded-full py-0.5 px-3 inline-block mt-1">
+            🕵️ You’re the SPY! Decoy: {s.decoyWord}
+          </p>
+        )}
         <p className="font-mono text-3xl whitespace-pre-wrap tracking-[.25em]">{s.blanks}</p>
       </div>
       <ul aria-label="Your guesses" className="flex-1 min-h-0 overflow-y-auto flex flex-col-reverse gap-1.5 items-center">
@@ -278,11 +393,16 @@ export default function MobileController({ initialCode }) {
             </button>))}
         </div>
       )}
-      <div className="flex gap-2 justify-center">
+      <div className="flex gap-1.5 justify-center flex-wrap">
         {REACTIONS.map(em => (
           <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
-            className="w-10 h-10 rounded-full bg-white/10 border border-white/15 text-xl active:scale-90 transition">
+            className="w-9 h-9 rounded-full bg-white/10 border border-white/15 text-lg active:scale-90 transition">
             {em}
+          </button>))}
+        {[['drum', '🥁'], ['rimshot', '😂'], ['buzzer', '🚨']].map(([k, ic]) => (
+          <button key={k} type="button" onClick={() => socket.emit('taunt', { kind: k })}
+            className="w-9 h-9 rounded-full bg-orange-500/20 border border-orange-400/40 text-lg active:scale-90 transition">
+            {ic}
           </button>))}
       </div>
       {me?.guessed ? (

@@ -22,6 +22,7 @@ socket.on('draw:sync', s => { strokes = s; changed(); });
 socket.on('draw:start', addStroke);
 socket.on('draw:move', extendStroke);
 socket.on('draw:fill', addStroke);
+socket.on('draw:stamp', addStroke);
 
 export function useGame() {
   const [state, set] = useState(null);

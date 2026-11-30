@@ -90,3 +90,15 @@ export function startMusic(fast = false) {
 export function stopMusic() {
   if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
 }
+
+export const playDrumroll = () => {
+  for (let i = 0; i < 8; i++) tone(180 + i * 18, 0.05, { type: 'triangle', gain: 0.08, delay: i * 0.055 });
+};
+export const playRimshot = () => {
+  tone(320, 0.06, { type: 'triangle', gain: 0.12, delay: 0 });
+  tone(320, 0.06, { type: 'triangle', gain: 0.12, delay: 0.09 });
+  tone(640, 0.18, { type: 'sine', gain: 0.14, delay: 0.18 });
+};
+export const playBuzzer = () => {
+  tone(150, 0.28, { type: 'sawtooth', gain: 0.09, delay: 0, endFreq: 110 });
+};

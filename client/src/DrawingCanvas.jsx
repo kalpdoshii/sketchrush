@@ -68,6 +68,16 @@ function drawStroke(c, s, maxPoints = Infinity, themeObj = THEMES.white) {
     floodFill(c, Math.round(s.x * W), Math.round(s.y * H), s.color);
     return;
   }
+  if (s.type === 'stamp') {
+    c.shadowBlur = 0;
+    const sz = Math.round((s.size || 0.025) * W * 3.2);
+    c.font = `${sz}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(s.emoji, s.x * W, s.y * H);
+    if (s.mirror) c.fillText(s.emoji, (1 - s.x) * W, s.y * H);
+    return;
+  }
   if (!s.points?.length) return;
   const count = Math.min(s.points.length, maxPoints);
   if (count <= 0) return;
@@ -140,7 +150,7 @@ export function downloadDrawingPng(strokes, word, drawer, theme = 'white') {
   a.click();
 }
 
-export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
+export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', stamp = null, localRef = null, flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
   const ref = useRef(), active = useRef(null);
   const themeObj = THEMES[theme] || THEMES.white;
 
@@ -155,7 +165,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
     }
     if (replay) {
       const list = getStrokes();
-      const totalOps = list.reduce((sum, s) => sum + (s.type === 'fill' ? 12 : s.points?.length || 0), 0);
+      const totalOps = list.reduce((sum, s) => sum + (s.type === 'fill' || s.type === 'stamp' ? 12 : s.points?.length || 0), 0);
       if (!totalOps) return;
       let raf = 0;
       const start = performance.now();
@@ -170,7 +180,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
         c.lineCap = c.lineJoin = 'round';
         for (const s of list) {
           if (budget <= 0) break;
-          if (s.type === 'fill') {
+          if (s.type === 'fill' || s.type === 'stamp') {
             if (budget >= 1) drawStroke(c, s, Infinity, themeObj);
             budget -= 12;
           } else {
@@ -192,7 +202,8 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
       if (!c) return;
       c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
       c.lineCap = c.lineJoin = 'round';
-      for (const s of getStrokes()) drawStroke(c, s, Infinity, themeObj);
+      const list = localRef ? localRef.current : getStrokes();
+      for (const s of list) drawStroke(c, s, Infinity, themeObj);
     };
     const queue = () => { frame ||= requestAnimationFrame(paint); };
     paint();
@@ -211,25 +222,55 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
   const down = e => {
     if (!brush || active.current) return;
     const [x, y] = point(e);
+    const pushLocal = item => {
+      if (localRef) {
+        localRef.current.push(item);
+        const c = ref.current?.getContext('2d');
+        if (c) drawStroke(c, item, Infinity, themeObj);
+        return true;
+      }
+      return false;
+    };
+    if (stamp) {
+      const st = { id: `${Date.now()}-${Math.random()}`, type: 'stamp', emoji: stamp, size: brush.size, mirror, x, y };
+      if (!pushLocal(st)) { socket.emit('draw:stamp', st); addStroke(st); }
+      return;
+    }
     if (fillMode) {
       const col = brush.color === 'rainbow' ? '#fb923c' : brush.color;
       const f = { id: `${Date.now()}-${Math.random()}`, type: 'fill', color: col, x, y };
-      socket.emit('draw:fill', f);
-      addStroke(f);
+      if (!pushLocal(f)) { socket.emit('draw:fill', f); addStroke(f); }
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
     const pts = shape !== 'free' ? [[x, y], [x, y]] : [[x, y]];
     const s = { id: `${Date.now()}-${Math.random()}`, ...brush, mirror, shape, points: pts };
     active.current = { id: s.id, pointer: e.pointerId, shape };
-    socket.emit('draw:start', { ...brush, id: s.id, mirror, shape, pts: [...pts] });
-    addStroke(s);
+    if (!pushLocal(s)) {
+      socket.emit('draw:start', { ...brush, id: s.id, mirror, shape, pts: [...pts] });
+      addStroke(s);
+    }
   };
 
   const move = e => {
     if (active.current?.pointer !== e.pointerId) return;
     const replaceEnd = active.current.shape !== 'free';
-    const data = { id: active.current.id, pts: [point(e)], replaceEnd };
+    const pt = point(e);
+    if (localRef) {
+      const s = localRef.current.find(x => x.id === active.current.id);
+      if (s) {
+        if (replaceEnd && s.points.length > 1) s.points[1] = pt;
+        else s.points.push(pt);
+        const c = ref.current?.getContext('2d');
+        if (c) {
+          c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
+          c.lineCap = c.lineJoin = 'round';
+          for (const st of localRef.current) drawStroke(c, st, Infinity, themeObj);
+        }
+      }
+      return;
+    }
+    const data = { id: active.current.id, pts: [pt], replaceEnd };
     socket.emit('draw:move', data); extendStroke(data);
   };
 
