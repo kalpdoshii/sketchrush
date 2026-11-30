@@ -179,8 +179,24 @@ io.on('connection', socket => {
     const r = drawer(), s = r?.strokes.at(-1); if (!s || s.id !== id || s.points.length > 3000) return;
     const clean = points(pts); s.points.push(...clean); socket.to(r.code).emit('draw:move', { id, pts: clean });
   });
+  on('draw:fill', ({ id, color, x, y }) => {
+    const r = drawer();
+    if (!r || r.strokes.length >= 1000 || !/^#[0-9a-f]{6}$/i.test(color)) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const f = { id: String(id), type: 'fill', color, x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+    r.strokes.push(f); socket.to(r.code).emit('draw:fill', f);
+  });
   on('draw:undo', () => { const r = drawer(); if (r) { r.strokes.pop(); strokesOut(r); } });
   on('draw:clear', () => { const r = drawer(); if (r) { r.strokes = []; strokesOut(r); } });
+  const REACTIONS = new Set(['😂', '🔥', '👏', '🤯', '❤️', '🎨']);
+  on('react', ({ emoji }) => {
+    const [r, p] = ctx();
+    if (!p || !REACTIONS.has(emoji)) return;
+    const now = Date.now();
+    if (now - (socket.data.lastReact || 0) < 250) return;
+    socket.data.lastReact = now;
+    io.to(r.code + ':tv').emit('react', { id: randomUUID(), emoji, name: p.name });
+  });
   on('guess', ({ text }, ack) => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'DRAWING' || p.id === r.drawerId || guessed(r, p.id)) return;

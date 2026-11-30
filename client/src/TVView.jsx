@@ -1,18 +1,49 @@
+import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import DrawingCanvas from './DrawingCanvas.jsx';
 import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
+import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare } from './sound.js';
 
 const TOTAL = { WORD_SELECTION: 12, DRAWING: 60 };
 
 export default function TVView() {
   const [s] = useGame();
+  const [muted, setMuteUI] = useState(isMuted);
+  const [reacts, setReacts] = useState([]);
+  const prev = useRef({ phase: null, correct: 0, players: 0, sec: null });
   const ms = useMsLeft(s?.deadline);
   useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
     ({ code }) => sessionStorage.setItem('tvCode', code)), []);
+
+  useEffect(() => {
+    const onReact = r => {
+      playPop();
+      const left = 12 + Math.random() * 76;
+      setReacts(list => [...list.slice(-14), { ...r, left }]);
+      setTimeout(() => setReacts(list => list.filter(x => x.id !== r.id)), 2700);
+    };
+    socket.on('react', onReact);
+    return () => socket.off('react', onReact);
+  }, []);
+
+  const secs = s ? Math.ceil(ms / 1000) : 0;
+  useEffect(() => {
+    if (!s) return;
+    const p = prev.current;
+    if (s.phase !== p.phase) {
+      if (s.phase === 'DRAWING') playStart();
+      else if (s.phase === 'TURN_REVEAL') playReveal(s.correct.length > 0);
+      else if (s.phase === 'GAME_OVER') playFanfare();
+    }
+    if (s.phase === 'DRAWING' && s.correct.length > p.correct) playCorrect();
+    if (s.phase === 'WAITING' && s.players.length > p.players) playPop();
+    if (s.phase === 'DRAWING' && secs > 0 && secs <= 10 && secs !== p.sec) playTick();
+    prev.current = { phase: s.phase, correct: s.correct.length, players: s.players.length, sec: secs };
+  }, [s, secs]);
+
   if (!s) return <p className="p-10 text-3xl">Connecting to server…</p>;
 
-  const secs = Math.ceil(ms / 1000);
   const total = TOTAL[s.phase];
   const pct = total ? Math.min(100, (ms / (total * 1000)) * 100) : 0;
   const urgent = s.phase === 'DRAWING' && secs <= 10;
@@ -21,6 +52,7 @@ export default function TVView() {
   const url = `${window.location.origin}/play/${s.code}`;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
   const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER';
+  const toggleMute = () => { unlockAudio(); const next = !muted; setMuted(next); setMuteUI(next); };
 
   let stage;
   if (lobby) stage = (
@@ -46,9 +78,9 @@ export default function TVView() {
     </div>);
   else stage = (
     <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center bg-black/30 p-2">
-      <DrawingCanvas fit />
+      <DrawingCanvas fit replay={s.phase === 'TURN_REVEAL'} />
       {s.phase !== 'DRAWING' && (
-        <div className="absolute inset-0 grid place-content-center justify-items-center text-center bg-[#170b16]/90 p-[1vw]">
+        <div className={`absolute inset-0 grid place-content-center justify-items-center text-center p-[1vw] ${s.phase === 'TURN_REVEAL' ? 'bg-[#170b16]/60 backdrop-blur-[2px]' : 'bg-[#170b16]/90'}`}>
           {s.phase === 'WORD_SELECTION' ? (
             <div className="flex flex-col items-center gap-[1vw]">
               <Avatar id={drawer?.avatar} className="w-[9vw] h-[9vw]" />
@@ -85,6 +117,10 @@ export default function TVView() {
         <span className="flex items-center gap-[1.5vw]">
           {total > 0 && <b className={`text-[2.8vw] tabular-nums ${urgent ? 'text-red-400' : 'text-orange-300'}`}>{secs}s</b>}
           <span>Room {s.code}</span>
+          <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
+            {muted ? '🔇' : '🔊'}
+          </button>
         </span>
         {total > 0 && (
           <div className="absolute inset-x-0 bottom-0 h-[.55vw] bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={secs}>
@@ -92,8 +128,16 @@ export default function TVView() {
           </div>)}
       </header>
 
-      <div className="flex-1 min-h-0 flex gap-4">
+      <div className="flex-1 min-h-0 flex gap-4 relative">
         <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over ? 'w-full' : ''}`}>{stage}</section>
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-50">
+          {reacts.map(r => (
+            <div key={r.id} style={{ left: `${r.left}%` }}
+              className="float-up absolute bottom-[14vh] flex items-center gap-1.5 rounded-full bg-black/60 border border-white/20 px-3 py-1 backdrop-blur-md shadow-lg">
+              <span className="text-4xl leading-none">{r.emoji}</span>
+              <span className="text-sm font-bold text-orange-200">{r.name}</span>
+            </div>))}
+        </div>
         {lobby && (
           <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col">
             <h2 className="text-[1.8vw] font-extrabold mb-[.8vw]">Players Joined ({s.players.length}/10)</h2>

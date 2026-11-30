@@ -15,6 +15,7 @@ export const extendStroke = ({ id, pts }) => { strokes.find(s => s.id === id)?.p
 socket.on('draw:sync', s => { strokes = s; changed(); });
 socket.on('draw:start', addStroke);
 socket.on('draw:move', extendStroke);
+socket.on('draw:fill', addStroke);
 
 export function useGame() {
   const [state, set] = useState(null);

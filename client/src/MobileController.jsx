@@ -5,8 +5,9 @@ import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 
 const COLORS = ['#111111', '#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7', '#92400e'];
 const SIZES = [0.008, 0.02, 0.045];
+const REACTIONS = ['😂', '🔥', '👏', '🤯', '❤️', '🎨'];
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
-const tool = on => `h-11 rounded-2xl border bg-white/10 grid place-items-center ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
+const tool = on => `h-10 rounded-2xl border bg-white/10 grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
 export default function MobileController({ initialCode }) {
   const [s, setState] = useGame();
@@ -21,6 +22,7 @@ export default function MobileController({ initialCode }) {
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(SIZES[1]);
   const [eraser, setEraser] = useState(false);
+  const [fillMode, setFillMode] = useState(false);
   const [rounds, setRounds] = useState(2);
   const secs = useSeconds(s?.deadline);
   const turnKey = s ? `${s.round}-${s.turn}` : '';
@@ -112,8 +114,17 @@ export default function MobileController({ initialCode }) {
       {wait('Game over', `You finished #${rank} with ${me?.score} pts.`)}
       {host && <button className="btn" onClick={() => socket.emit('game:again')}>Play Again</button>}
     </div>);
-  else if (s.phase === 'TURN_REVEAL') body = wait(s.word,
-    drawing ? `You earned +${s.drawerPoints} as the drawer` : myHit ? `You earned +${myHit.points}` : 'No points this turn');
+  else if (s.phase === 'TURN_REVEAL') body = (
+    <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
+      {wait(s.word, drawing ? `You earned +${s.drawerPoints} as the drawer` : myHit ? `You earned +${myHit.points}` : 'No points this turn')}
+      <div className="flex gap-2 justify-center flex-wrap">
+        {REACTIONS.map(em => (
+          <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
+            className="w-11 h-11 rounded-full bg-white/10 border border-white/15 text-2xl active:scale-90 transition">
+            {em}
+          </button>))}
+      </div>
+    </div>);
   else if (s.phase === 'WORD_SELECTION') body = drawing ? (
     <div className="m-auto w-full space-y-3">
       <h2 className="text-2xl font-bold text-center">Pick a word to draw</h2>
@@ -127,17 +138,19 @@ export default function MobileController({ initialCode }) {
         <span className="font-mono text-lg tracking-[.25em] whitespace-pre">{s.blanks}</span>
       </div>
       <p className="text-center text-xl">Draw: <b>{s.word}</b></p>
-      <DrawingCanvas className="w-full max-w-[50dvh] mx-auto" brush={{ color: eraser ? '#ffffff' : color, size }} />
+      <DrawingCanvas className="w-full max-w-[46dvh] mx-auto" fillMode={fillMode} brush={{ color: eraser ? '#ffffff' : color, size }} />
       <div className="grid grid-cols-8 gap-1.5 px-1">{COLORS.map(c => (
         <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && color === c} onClick={() => { setColor(c); setEraser(false); }}
           style={{ background: c }} className={`aspect-square rounded-full border-2 ${!eraser && color === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-4 gap-2">
         {SIZES.map((z, i) => (
-          <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={size === z} onClick={() => setSize(z)} className={tool(size === z)}>
-            <span className="rounded-full bg-white" style={{ width: 6 + i * 9, height: 6 + i * 9 }} /></button>))}
-        <button className={tool(eraser)} onClick={() => setEraser(!eraser)}>Eraser</button>
+          <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={!fillMode && size === z}
+            onClick={() => { setSize(z); setFillMode(false); }} className={tool(!fillMode && size === z)}>
+            <span className="rounded-full bg-white" style={{ width: 6 + i * 7, height: 6 + i * 7 }} /></button>))}
+        <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); }}>Fill</button>
+        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); }}>Eraser</button>
         <button className={tool(false)} onClick={() => socket.emit('draw:undo')}>Undo</button>
-        <button className={tool(false)} onClick={() => socket.emit('draw:clear')}>Clear</button>
+        <button className={`${tool(false)} col-span-2`} onClick={() => socket.emit('draw:clear')}>Clear</button>
       </div>
     </div>);
   else body = (
@@ -155,6 +168,13 @@ export default function MobileController({ initialCode }) {
       </ul>
       <div role="status" className="h-10 grid place-items-center">
         {toast && <span className={`px-4 py-1.5 rounded-full text-xl font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
+      </div>
+      <div className="flex gap-2 justify-center">
+        {REACTIONS.map(em => (
+          <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
+            className="w-10 h-10 rounded-full bg-white/10 border border-white/15 text-xl active:scale-90 transition">
+            {em}
+          </button>))}
       </div>
       {me?.guessed ? (
         <p className="rounded-2xl bg-emerald-600 p-4 text-2xl font-bold flex items-center justify-center gap-2 text-white"><CheckIcon className="w-7" /> You guessed it!</p>
