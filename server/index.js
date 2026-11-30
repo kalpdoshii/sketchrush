@@ -2,7 +2,6 @@ import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { randomUUID, randomInt } from 'crypto';
-import os from 'os';
 import WORDS, { EASY, MEDIUM, HARD } from './words.js';
 
 const app = express();
@@ -15,8 +14,6 @@ const io = new Server(http, {
   connectionStateRecovery: { maxDisconnectionDuration: 120000 },
 });
 app.get('/', (_, res) => res.send('OK'));
-app.get('/api/ip', (_, res) => res.json({ ip: Object.values(os.networkInterfaces()).flat()
-  .find(n => n.family === 'IPv4' && !n.internal)?.address }));
 
 const rooms = new Map();
 const TIME = { WORD_SELECTION: 12000, DRAWING: 60000, TURN_REVEAL: 5000, ART_VOTE: 12000, SPY_VOTE: 10000, RELAY_DRAW: 35000, RELAY_GUESS: 20000, RELAY_REVEAL: 20000 };
@@ -489,7 +486,8 @@ io.on('connection', socket => {
     if (!art) return;
     r.artVotes.add(p.id);
     art.votes++;
-    if (r.artVotes.size >= online(r).length) finishArtVote(r);
+    const humans = online(r).filter(q => !q.isBot).length;
+    if (r.artVotes.size >= humans) finishArtVote(r);
     else sync(r);
   });
   on('word:choose', ({ word }) => {
@@ -671,7 +669,7 @@ io.on('connection', socket => {
     clearTimeout(p.dropTimer);
     p.dropTimer = setTimeout(() => {
       if (r.phase === 'WAITING') r.players.delete(p.id);
-      if (r.hostId === p.id) r.hostId = online(r)[0]?.id || null;
+      if (r.hostId === p.id) r.hostId = online(r).find(q => !q.isBot)?.id || null;
       if (r.drawerId === p.id && r.phase === 'DRAWING') reveal(r);
       else if (r.drawerId === p.id && r.phase === 'WORD_SELECTION') nextTurn(r);
       else sync(r);
@@ -681,7 +679,7 @@ io.on('connection', socket => {
 setInterval(() => { // delete rooms left empty for 10 minutes
   for (const [code, r] of rooms) {
     r.idle = io.sockets.adapter.rooms.has(code) ? 0 : r.idle + 1;
-    if (r.idle >= 10) { clearTimeout(r.timer); clearTimeout(r.hintTimer); rooms.delete(code); }
+    if (r.idle >= 10) { clearTimeout(r.timer); clearTimeout(r.hintTimer); clearTimeout(r.sabotageTimer); clearBotTimers(r); rooms.delete(code); }
   }
 }, 60000);
 const PORT = process.env.PORT || 3001;

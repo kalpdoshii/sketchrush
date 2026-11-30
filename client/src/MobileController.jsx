@@ -42,6 +42,8 @@ export default function MobileController({ initialCode }) {
   const [fogMode, setFogMode] = useState(false);
   const [noBlanksMode, setNoBlanksMode] = useState(false);
   const [oneLineMode, setOneLineMode] = useState(false);
+  const [showModes, setShowModes] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [graffiti, setGraffiti] = useState(false);
   const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
@@ -215,63 +217,68 @@ export default function MobileController({ initialCode }) {
     </div>
   );
   else if (s.phase === 'WAITING') body = host ? (
-    <div className="m-auto w-full text-center space-y-3">
-      <Avatar id={me?.avatar} className="w-16 h-16 mx-auto" />
-      <h2 className="text-3xl font-bold">You’re the host</h2>
-      <p>Rounds</p>
+    <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-2">
+      <Avatar id={me?.avatar} className="w-14 h-14 mx-auto" />
+      <h2 className="text-2xl font-bold">You’re the host</h2>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
-        <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-2xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n}</button>))}</div>
+        <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>))}</div>
       <div className="flex gap-1 justify-center flex-wrap">
         {[
-          ['🎯 Classic', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); }],
-          ['🔥 Party Chaos', () => { setChaos(true); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(true); setInkMode(false); setFogMode(false); }],
-          ['👥 Team Co-Op', () => { setChaos(false); setTeamMode(true); setCoopMode(true); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); }],
-          ['🎭 Relay', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(true); setSpyMode(false); setInkMode(false); setFogMode(false); }],
+          ['🎯 Classic', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
+          ['🔥 Party Chaos', () => { setChaos(true); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(true); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
+          ['👥 Team Co-Op', () => { setChaos(false); setTeamMode(true); setCoopMode(true); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
+          ['🎭 Relay', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(true); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
         ].map(([label, fn]) => (
           <button key={label} type="button" onClick={fn}
-            className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-orange-200 active:scale-95">
+            className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-orange-200 active:scale-95">
             {label}
           </button>
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        <button type="button" onClick={() => setChaos(c => !c)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          ⚡ Chaos: {chaos ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setTeamMode(t => !t)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          ⚔️ Teams: {teamMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setCoopMode(c => !c)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${coopMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🤝 Co-Op: {coopMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setRelayMode(r => !r)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${relayMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🎭 Relay: {relayMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setSpyMode(s => !s)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🕵️ Spy: {spyMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setInkMode(v => !v)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${inkMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🖋️ Ink Limit: {inkMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setFogMode(v => !v)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🌫️ Fog: {fogMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setNoBlanksMode(v => !v)}
-          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${noBlanksMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🙈 No Blanks: {noBlanksMode ? 'ON' : 'OFF'}
-        </button>
-        <button type="button" onClick={() => setOneLineMode(v => !v)}
-          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${oneLineMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          〰️ One-Line Challenge: {oneLineMode ? 'ON' : 'OFF'}
-        </button>
-      </div>
+      <button type="button" onClick={() => setShowModes(v => !v)}
+        className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-white/80">
+        {showModes ? '▲ Hide Custom Modes' : '⚙️ Customize Modes'}
+      </button>
+      {showModes && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" onClick={() => setChaos(c => !c)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            ⚡ Chaos: {chaos ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setTeamMode(t => !t)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            ⚔️ Teams: {teamMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setCoopMode(c => !c)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${coopMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🤝 Co-Op: {coopMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setRelayMode(r => !r)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${relayMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🎭 Relay: {relayMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setSpyMode(s => !s)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🕵️ Spy: {spyMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setInkMode(v => !v)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${inkMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🖋️ Ink Limit: {inkMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setFogMode(v => !v)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🌫️ Fog: {fogMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setNoBlanksMode(v => !v)}
+            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${noBlanksMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            🙈 No Blanks: {noBlanksMode ? 'ON' : 'OFF'}
+          </button>
+          <button type="button" onClick={() => setOneLineMode(v => !v)}
+            className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${oneLineMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            〰️ One-Line Challenge: {oneLineMode ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      )}
       {s.customCount >= 3 && (
         <button type="button" onClick={() => setCustomOnly(v => !v)}
           className={`w-full rounded-2xl border py-1.5 px-3 text-xs font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
@@ -296,6 +303,14 @@ export default function MobileController({ initialCode }) {
       )}
       {secretWordBox}
       {inviteBtn}
+      <button type="button" onClick={() => setShowHelp(h => !h)} className="text-xs text-white/60 underline">
+        {showHelp ? 'Hide Rules' : '❓ How Modes Work'}
+      </button>
+      {showHelp && (
+        <p className="text-[11px] text-left bg-black/35 border border-white/10 rounded-2xl p-2.5 text-white/75 leading-relaxed">
+          <b>⚡ Chaos:</b> Spend 50 pts to prank the drawer. <b>🕵️ Spy:</b> 1 player gets a decoy word. <b>🤝 Co-Op:</b> 2 drawers share 1 canvas. <b>🎭 Relay:</b> Draw → rotate → guess! <b>🖋️ Ink / 〰️ One-Line / 🌫️ Fog / 🙈 No Blanks:</b> Extra drawing twists.
+        </p>
+      )}
       <div className="flex gap-2">
         <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= 10}
           className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
