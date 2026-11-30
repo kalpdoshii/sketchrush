@@ -83,12 +83,28 @@ function drawStroke(c, s, maxPoints = Infinity, themeObj = THEMES.white) {
   if (count <= 0) return;
   const rainbow = s.color === 'rainbow';
   const isEraser = !rainbow && s.color.toLowerCase() === themeObj.bg;
+  const isMarker = s.brushType === 'marker' && !isEraser;
+  const isSpray = s.brushType === 'spray' && !isEraser;
   c.shadowBlur = themeObj.glow && !isEraser ? 16 : 0;
-  c.lineWidth = s.size * W;
+  c.globalAlpha = isMarker ? 0.35 : 1;
+  c.lineWidth = isMarker ? s.size * W * 2.2 : s.size * W;
 
   const trace = mirrorX => {
     const mx = x => (mirrorX ? 1 - x : x) * W;
     const p0 = s.points[0];
+    if (isSpray) {
+      const rad = Math.max(8, s.size * W * 1.9);
+      for (let i = 0; i < count; i++) {
+        const px = mx(s.points[i][0]), py = s.points[i][1] * H;
+        c.fillStyle = rainbow ? `hsl(${(i * 18) % 360}, 95%, 55%)` : s.color;
+        for (let k = 0; k < 10; k++) {
+          const a = ((i * 73 + k * 137) % 360) * (Math.PI / 180);
+          const d = (((i * 31 + k * 59) % 100) / 100) * rad;
+          c.fillRect(px + Math.cos(a) * d, py + Math.sin(a) * d, 2.5, 2.5);
+        }
+      }
+      return;
+    }
     if (s.shape && s.shape !== 'free') {
       const p1 = s.points[count - 1] || p0;
       const x0 = mx(p0[0]), y0 = p0[1] * H, x1 = mx(p1[0]), y1 = p1[1] * H;
@@ -128,6 +144,7 @@ function drawStroke(c, s, maxPoints = Infinity, themeObj = THEMES.white) {
   };
   trace(false);
   if (s.mirror) trace(true);
+  c.globalAlpha = 1;
   c.shadowBlur = 0;
 }
 
@@ -194,7 +211,7 @@ export function computeInkUsed(list) {
   return used;
 }
 
-export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', stamp = null, localRef = null, maxInk = null, onInkChange = null, fog = false, flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
+export default function DrawingCanvas({ brush, brushType = 'pen', theme = 'white', fillMode = false, eyedropper = false, onPickColor = null, mirror = false, shape = 'free', stamp = null, localRef = null, maxInk = null, onInkChange = null, oneLine = false, fog = false, flip = false, blind = false, replay = false, replaySpeed = 1, strokes: customStrokes = null, className = '', fit = false }) {
   const ref = useRef(), active = useRef(null);
   const themeObj = THEMES[theme] || THEMES.white;
 
@@ -213,7 +230,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
       if (!totalOps) return;
       let raf = 0;
       const start = performance.now();
-      const duration = Math.min(2800, Math.max(900, totalOps * 6));
+      const duration = Math.min(3500, Math.max(700, totalOps * 6)) / (replaySpeed || 1);
 
       const step = now => {
         const progress = Math.min(1, (now - start) / duration);
@@ -264,7 +281,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
     paint();
     const off = subscribe(queue);
     return () => { off(); cancelAnimationFrame(frame); };
-  }, [replay, customStrokes, themeObj.bg, themeObj.glow, fog, maxInk]);
+  }, [replay, replaySpeed, customStrokes, themeObj.bg, themeObj.glow, fog, maxInk]);
 
   const point = e => {
     const b = ref.current.getBoundingClientRect();
@@ -276,8 +293,18 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
 
   const down = e => {
     if (!brush || active.current) return;
-    if (maxInk && !localRef && computeInkUsed(getStrokes()) >= maxInk) return;
     const [x, y] = point(e);
+    if (eyedropper && onPickColor) {
+      const c = ref.current?.getContext('2d');
+      if (c) {
+        const [r, g, b] = c.getImageData(Math.min(W - 1, Math.round(x * W)), Math.min(H - 1, Math.round(y * H)), 1, 1).data;
+        const hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+        onPickColor(hex);
+      }
+      return;
+    }
+    if (maxInk && !localRef && computeInkUsed(getStrokes()) >= maxInk) return;
+    if (oneLine && !localRef && getStrokes().length >= 1) return;
     const pushLocal = item => {
       if (localRef) {
         localRef.current.push(item);
@@ -300,10 +327,10 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
     }
     e.currentTarget.setPointerCapture(e.pointerId);
     const pts = shape !== 'free' ? [[x, y], [x, y]] : [[x, y]];
-    const s = { id: `${Date.now()}-${Math.random()}`, ...brush, mirror, shape, points: pts };
+    const s = { id: `${Date.now()}-${Math.random()}`, ...brush, mirror, shape, brushType, points: pts };
     active.current = { id: s.id, pointer: e.pointerId, shape };
     if (!pushLocal(s)) {
-      socket.emit('draw:start', { ...brush, id: s.id, mirror, shape, pts: [...pts] });
+      socket.emit('draw:start', { ...brush, id: s.id, mirror, shape, brushType, pts: [...pts] });
       addStroke(s);
     }
   };
@@ -335,5 +362,5 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
 
   return <canvas ref={ref} width={W} height={H} onPointerDown={down} onPointerMove={move}
     onPointerUp={up} onPointerCancel={up}
-    className={`block ${fit ? 'max-h-full max-w-full w-auto h-auto aspect-[4/3] bg-white rounded-2xl shadow-2xl' : 'aspect-[4/3] bg-white rounded-2xl'} ${flip ? 'rotate-180' : ''} ${blind ? 'opacity-10' : ''} ${className}`} style={{ touchAction: 'none' }} />;
+    className={`block ${fit ? 'max-h-full max-w-full w-auto h-auto aspect-4/3 bg-white rounded-2xl shadow-2xl' : 'aspect-4/3 bg-white rounded-2xl'} ${flip ? 'rotate-180' : ''} ${blind ? 'opacity-10' : ''} ${className}`} style={{ touchAction: 'none' }} />;
 }

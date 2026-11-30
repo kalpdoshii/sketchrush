@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import DrawingCanvas from './DrawingCanvas.jsx';
 import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
-import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer } from './sound.js';
+import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer, speak } from './sound.js';
 
 const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20 };
 
@@ -12,6 +12,9 @@ export default function TVView() {
   const [muted, setMuteUI] = useState(isMuted);
   const [musicOff, setMusicUI] = useState(isMusicMuted);
   const [reacts, setReacts] = useState([]);
+  const [lightningBy, setLightningBy] = useState('');
+  const [replaySpeed, setReplaySpeed] = useState(1);
+  const [voiceOn, setVoiceOn] = useState(true);
   const prev = useRef({ phase: null, correct: 0, players: 0, sec: null });
   const ms = useMsLeft(s?.deadline);
   useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
@@ -33,9 +36,14 @@ export default function TVView() {
       setReacts(list => [...list.slice(-14), { id, emoji, name, left }]);
       setTimeout(() => setReacts(list => list.filter(x => x.id !== id)), 2700);
     };
+    const onLightning = ({ name }) => {
+      setLightningBy(name);
+      setTimeout(() => setLightningBy(''), 2500);
+    };
     socket.on('react', onReact);
     socket.on('taunt', onTaunt);
-    return () => { socket.off('react', onReact); socket.off('taunt', onTaunt); };
+    socket.on('lightning', onLightning);
+    return () => { socket.off('react', onReact); socket.off('taunt', onTaunt); socket.off('lightning', onLightning); };
   }, []);
 
   const secs = s ? Math.ceil(ms / 1000) : 0;
@@ -44,8 +52,15 @@ export default function TVView() {
     const p = prev.current;
     if (s.phase !== p.phase) {
       if (s.phase === 'DRAWING') playStart();
-      else if (s.phase === 'TURN_REVEAL') playReveal(s.correct.length > 0);
-      else if (s.phase === 'GAME_OVER') playFanfare();
+      else if (s.phase === 'TURN_REVEAL') {
+        playReveal(s.correct.length > 0);
+        if (voiceOn && s.word) speak(`The word was ${s.word}`);
+      }
+      else if (s.phase === 'GAME_OVER') {
+        playFanfare();
+        const win = [...s.players].sort((a, b) => b.score - a.score)[0];
+        if (voiceOn && win) speak(`${win.name} wins the game with ${win.score} points!`);
+      }
     }
     if (s.phase === 'DRAWING' && s.correct.length > p.correct) playCorrect();
     if (s.phase === 'WAITING' && s.players.length > p.players) playPop();
@@ -67,6 +82,7 @@ export default function TVView() {
   const drawerLabel = coDrawer ? `${drawer?.name} & ${coDrawer.name}` : drawer?.name;
   const url = `${window.location.origin}/play/${s.code}`;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
+  const leaderId = ranked[0]?.score > 0 ? ranked[0].id : null;
   const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE', spyVote = s.phase === 'SPY_VOTE', relay = s.phase.startsWith('RELAY_');
   const toggleMute = () => { unlockAudio(); const next = !muted; setMuted(next); setMuteUI(next); if (next) stopMusic(); };
   const toggleMusic = () => { unlockAudio(); const next = !musicOff; setMusicMuted(next); setMusicUI(next); };
@@ -269,7 +285,12 @@ export default function TVView() {
   }
   else stage = (
     <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center bg-black/30 p-2">
-      <DrawingCanvas fit theme={s.theme} fog={Boolean(s.fogMode && s.phase === 'DRAWING')} replay={s.phase === 'TURN_REVEAL'} />
+      <DrawingCanvas fit theme={s.theme} fog={Boolean(s.fogMode && s.phase === 'DRAWING')} replay={s.phase === 'TURN_REVEAL'} replaySpeed={replaySpeed} />
+      {s.phase === 'DRAWING' && lightningBy && (
+        <div className="pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-full bg-linear-to-r from-amber-300 to-orange-500 text-black font-extrabold px-5 py-1.5 text-[1.4vw] shadow-xl">
+          ⚡ LIGHTNING GUESS by {lightningBy}! (+50)
+        </div>
+      )}
       {s.phase === 'DRAWING' && s.sabotage && (
         <div className="pop-in absolute top-4 left-1/2 -translate-x-1/2 z-20 rounded-full bg-amber-500 text-black font-extrabold px-5 py-1.5 text-[1.4vw] shadow-xl">
           ⚡ {s.sabotage.by} triggered {s.sabotage.type === 'flip' ? '🙃 Flip Canvas!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : s.sabotage.type === 'gray' ? '🩶 Grayscale!' : '🤏 Tiny Brush!'}
@@ -306,6 +327,14 @@ export default function TVView() {
                   <PencilIcon className="w-[2vw]" /><Avatar id={drawer.avatar} className="w-[3vw] h-[3vw]" />
                   <b>{drawerLabel}</b><span className="pl-[1vw] text-orange-300 font-extrabold">+{s.drawerPoints}</span>
                 </div>)}
+              <div className="mt-[1vw] flex gap-[.5vw]">
+                {[[0.5, '🐢 0.5x'], [1, '▶ 1x'], [2, '⚡ 2x']].map(([sp, lbl]) => (
+                  <button key={sp} type="button" onClick={() => setReplaySpeed(sp)}
+                    className={`rounded-full px-[.9vw] py-[.25vw] text-[1vw] font-bold border ${replaySpeed === sp ? 'bg-orange-500 text-black border-orange-300' : 'bg-white/10 border-white/20 text-white/80'}`}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </>)}
         </div>)}
     </div>);
@@ -315,6 +344,11 @@ export default function TVView() {
       <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.7vw] font-bold">
         <span className="flex items-center gap-[1vw]">
           {lobby || over ? 'SketchRush' : `Round ${s.round}/${s.rounds}  ·  Turn ${s.turn}/${s.turns}`}
+          {!lobby && !over && s.noBlanksMode && (
+            <span className="rounded-full bg-purple-500/80 px-[.7vw] py-[.15vw] text-[1.05vw] font-extrabold">
+              🙈 NO BLANKS
+            </span>
+          )}
           {!lobby && !over && s.suddenDeath && (
             <span className="rounded-full bg-linear-to-r from-amber-400 to-red-600 px-[.8vw] py-[.15vw] text-[1.15vw] font-extrabold animate-pulse">
               ⚡ SUDDEN DEATH
@@ -329,7 +363,12 @@ export default function TVView() {
         <span className="font-mono whitespace-pre tracking-[.3em] text-[2.6vw]">{s.blanks}</span>
         <span className="flex items-center gap-[1.5vw]">
           {total > 0 && <b className={`text-[2.8vw] tabular-nums ${urgent ? 'text-red-400' : 'text-orange-300'}`}>{secs}s</b>}
+          {s.spectatorCount > 0 && <span className="text-[1.2vw] text-amber-200">🍿{s.spectatorCount}</span>}
           <span>Room {s.code}</span>
+          <button type="button" onClick={() => setVoiceOn(v => !v)} aria-label="Toggle voice announcer"
+            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
+            {voiceOn ? '🎙️' : '🎙️̸'}
+          </button>
           <button type="button" onClick={toggleFull} aria-label="Toggle fullscreen"
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             ⛶
@@ -381,6 +420,7 @@ export default function TVView() {
                   {p.mood && <span className="absolute top-[.2vw] left-[.4vw] text-[1.5vw] leading-none">{p.mood}</span>}
                   {p.id === s.hostId && <CrownIcon className="absolute top-[.2vw] right-[.4vw] w-[1.8vw]" />}
                   <p className="text-[1.25vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
+                  {p.wins > 0 && <span className="text-[.9vw] font-extrabold text-amber-300">🏆 {p.wins}</span>}
                 </div>))}
             </div>
           </aside>)}
@@ -405,7 +445,8 @@ export default function TVView() {
           {s.players.map(p => (
             <div key={p.id} className={`flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center ${p.online ? '' : 'opacity-40'}`}>
               <div className="relative">
-                <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : ''}`} />
+                <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : p.id === leaderId ? 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]' : ''}`} />
+                {p.id === leaderId && <span className="absolute -top-[1.1vw] left-1/2 -translate-x-1/2 text-[1.1vw] leading-none">👑</span>}
                 {p.id === s.hostId && <CrownIcon className="absolute top-[-0.9vw] left-[-0.6vw] w-[1.7vw]" />}
                 {(p.id === s.drawerId || p.id === s.coDrawerId) && <span className="absolute bottom-[-0.2vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-orange-500"><PencilIcon className="w-[1vw]" /></span>}
                 {p.guessed && <span className="absolute top-[-0.3vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-emerald-500 text-white"><CheckIcon className="w-[1vw]" /></span>}
@@ -414,7 +455,7 @@ export default function TVView() {
                 {p.mood && !p.bet && <span className="absolute -top-[.4vw] -left-[.7vw] text-[1.2vw] leading-none">{p.mood}</span>}
               </div>
               <p className="text-[1.1vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
-              <p className="text-[1.1vw] text-orange-300 font-extrabold leading-tight">{p.score}</p>
+              <p className="text-[1.1vw] text-orange-300 font-extrabold leading-tight">{p.score}{p.wins > 0 ? ` · 🏆${p.wins}` : ''}</p>
             </div>))}
         </footer>)}
     </main>

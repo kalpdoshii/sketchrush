@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
+import { playThemeSwitch } from './sound.js';
 
 const COLORS = ['#111111', '#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7', '#92400e'];
 const SIZES = [0.008, 0.02, 0.045];
@@ -26,7 +27,10 @@ export default function MobileController({ initialCode }) {
   const [eraser, setEraser] = useState(false);
   const [fillMode, setFillMode] = useState(false);
   const [mirror, setMirror] = useState(false);
+  const [eyedropper, setEyedropper] = useState(false);
+  const [temp, setTemp] = useState(null);
   const [shape, setShape] = useState('free');
+  const [brushType, setBrushType] = useState('pen');
   const [stamp, setStamp] = useState(null);
   const [rounds, setRounds] = useState(2);
   const [chaos, setChaos] = useState(false);
@@ -36,6 +40,8 @@ export default function MobileController({ initialCode }) {
   const [spyMode, setSpyMode] = useState(false);
   const [inkMode, setInkMode] = useState(false);
   const [fogMode, setFogMode] = useState(false);
+  const [noBlanksMode, setNoBlanksMode] = useState(false);
+  const [oneLineMode, setOneLineMode] = useState(false);
   const [graffiti, setGraffiti] = useState(false);
   const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
@@ -59,7 +65,7 @@ export default function MobileController({ initialCode }) {
         if (r.error) { sessionStorage.removeItem('player'); setState(null); setError(r.error); }
       });
   }, []);
-  useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); }, [turnKey]);
+  useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); setTemp(null); }, [turnKey]);
   const prevHaptic = useRef({ phase: null, sab: null, sec10: false });
   useEffect(() => {
     if (!s) return;
@@ -106,6 +112,7 @@ export default function MobileController({ initialCode }) {
     socket.emit('guess', { text: t }, r => {
       const status = r.correct ? 'correct' : r.close ? 'close' : 'wrong';
       if (r.correct) navigator.vibrate?.(50);
+      if (r.temp) setTemp(r.temp);
       setMine(m => [...m, { t, status }].slice(-8));
       if (status === 'correct') flash({ kind: 'ok', text: 'Correct!' });
       if (status === 'close') flash({ kind: 'close', text: '🔥 So close!' });
@@ -182,7 +189,32 @@ export default function MobileController({ initialCode }) {
   );
 
   let body;
-  if (s.phase === 'WAITING') body = host ? (
+  if (s.isSpectator && s.phase !== 'ART_VOTE') body = (
+    <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
+      <h2 className="text-3xl font-extrabold text-amber-300">🍿 Spectator Lounge</h2>
+      <p className="text-white/75">Watch the TV &amp; react live!</p>
+      <div className="flex gap-1 justify-center flex-wrap">
+        {['Picasso! 🎨', 'What is that?! 😂', 'No way! 😱', 'Big brain 🧠'].map(q => (
+          <button key={q} type="button" onClick={() => socket.emit('chat:quick', { text: q })}
+            className="rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-bold active:scale-95">
+            {q}
+          </button>))}
+      </div>
+      <div className="flex gap-2 justify-center flex-wrap">
+        {REACTIONS.map(em => (
+          <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
+            className="w-11 h-11 rounded-full bg-white/10 border border-white/15 text-2xl active:scale-90 transition">
+            {em}
+          </button>))}
+        {[['drum', '🥁'], ['rimshot', '😂'], ['buzzer', '🚨']].map(([k, ic]) => (
+          <button key={k} type="button" onClick={() => socket.emit('taunt', { kind: k })}
+            className="w-11 h-11 rounded-full bg-orange-500/20 border border-orange-400/40 text-2xl active:scale-90 transition">
+            {ic}
+          </button>))}
+      </div>
+    </div>
+  );
+  else if (s.phase === 'WAITING') body = host ? (
     <div className="m-auto w-full text-center space-y-3">
       <Avatar id={me?.avatar} className="w-16 h-16 mx-auto" />
       <h2 className="text-3xl font-bold">You’re the host</h2>
@@ -228,8 +260,16 @@ export default function MobileController({ initialCode }) {
           🖋️ Ink Limit: {inkMode ? 'ON' : 'OFF'}
         </button>
         <button type="button" onClick={() => setFogMode(v => !v)}
-          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🌫️ Spotlight Fog-of-War: {fogMode ? 'ON' : 'OFF'}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🌫️ Fog: {fogMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setNoBlanksMode(v => !v)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${noBlanksMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🙈 No Blanks: {noBlanksMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setOneLineMode(v => !v)}
+          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${oneLineMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          〰️ One-Line Challenge: {oneLineMode ? 'ON' : 'OFF'}
         </button>
       </div>
       {s.customCount >= 3 && (
@@ -261,7 +301,7 @@ export default function MobileController({ initialCode }) {
           className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
           🤖 +Bot
         </button>
-        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode }); }}>Start Game</button>
+        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }); }}>Start Game</button>
       </div>
       <p className="text-xs opacity-75">{count} of 10 players joined</p>
     </div>
@@ -427,7 +467,7 @@ export default function MobileController({ initialCode }) {
         <p className="text-lg truncate">Draw: <b>{s.word}</b></p>
         <div className="flex gap-1 shrink-0">
           {[['white', '⬜'], ['chalk', '🟩'], ['neon', '✨']].map(([t, ic]) => (
-            <button key={t} type="button" onClick={() => socket.emit('draw:theme', { theme: t })}
+            <button key={t} type="button" onClick={() => { playThemeSwitch(); socket.emit('draw:theme', { theme: t }); }}
               className={`px-2 py-0.5 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
               {ic}
             </button>))}
@@ -451,18 +491,28 @@ export default function MobileController({ initialCode }) {
           <span className="tabular-nums w-9 text-right">{Math.round(inkLeft * 100)}%</span>
         </div>
       )}
-      <DrawingCanvas className="w-full max-w-[36dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape} stamp={stamp}
+      {s.oneLineMode && (
+        <p className="text-center text-xs font-extrabold text-sky-300">〰️ One-Line Mode: Draw in 1 continuous stroke! (↩ to retry)</p>
+      )}
+      <DrawingCanvas className="w-full max-w-[34dvh] mx-auto" brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
+        onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
+        mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
         maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
         flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
         brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
       <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
-        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); }}
+        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); setEyedropper(false); }}
           style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
           className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
-      <div className="grid grid-cols-5 gap-1">
+      <div className="grid grid-cols-9 gap-1">
         {STAMPS.map(em => (
-          <button key={em} type="button" onClick={() => { setStamp(st => st === em ? null : em); setFillMode(false); setEraser(false); }}
+          <button key={em} type="button" onClick={() => { setStamp(st => st === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); }}
             className={tool(stamp === em)}>{em}</button>))}
+        {[['pen', '🖊️'], ['spray', '💨'], ['marker', '🖍️']].map(([bt, ic]) => (
+          <button key={bt} type="button" onClick={() => { setBrushType(bt); setFillMode(false); setStamp(null); setEraser(false); setEyedropper(false); }}
+            className={tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === bt)}>{ic}</button>))}
+        <button type="button" onClick={() => { setEyedropper(v => !v); setFillMode(false); setStamp(null); setEraser(false); }}
+          className={tool(eyedropper)} aria-label="Eyedropper">💧</button>
       </div>
       <div className="grid grid-cols-4 gap-1.5">
         {[['free', '✏️'], ['line', '📏'], ['circle', '⭕'], ['box', '⬜']].map(([sh, ic]) => (
@@ -502,9 +552,24 @@ export default function MobileController({ initialCode }) {
             ? 'bg-emerald-500 border-emerald-300' : g.status === 'close' ? 'bg-amber-400/20 border-amber-300 text-amber-200' : 'bg-white/10 border-white/15'}`}>
             {g.t}{g.status === 'close' && '  (close)'}</li>))}
       </ul>
-      <div role="status" className="h-10 grid place-items-center">
-        {toast && <span className={`px-4 py-1.5 rounded-full text-xl font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
+      <div role="status" className="h-8 flex items-center justify-center gap-2">
+        {toast && <span className={`px-4 py-1 rounded-full text-lg font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
+        {!toast && !me?.guessed && temp && (
+          <span className={`px-3 py-0.5 rounded-full text-xs font-extrabold border ${temp === 'hot' ? 'bg-rose-500/25 border-rose-400 text-rose-200' : temp === 'warm' ? 'bg-amber-500/25 border-amber-400 text-amber-200' : 'bg-sky-500/20 border-sky-400/40 text-sky-200'}`}>
+            {temp === 'hot' ? '🔥 Boiling!' : temp === 'warm' ? '🌡️ Getting Warm' : '🥶 Cold'}
+          </span>
+        )}
       </div>
+      {s.finalTurn && !me?.guessed && (me?.score ?? 0) > 0 && (
+        s.allInPlaced ? (
+          <p className="text-center text-xs font-extrabold text-amber-300">🎲 ALL-IN ACTIVE! (2x or ½)</p>
+        ) : (
+          <button type="button" onClick={() => socket.emit('allin:place')}
+            className="mx-auto rounded-full bg-rose-500/25 border border-rose-400/50 px-3 py-1 text-xs font-extrabold text-rose-200 active:scale-95">
+            🎲 Final Turn All-In (2x or ½!)
+          </button>
+        )
+      )}
       {s.chaos && !s.sabotage && (me?.score ?? 0) >= 50 && (
         <div className="flex gap-1.5 justify-center flex-wrap">
           {[['flip', '🙃 Flip'], ['blind', '🕶️ Blind'], ['tiny', '🤏 Tiny'], ['gray', '🩶 Gray']].map(([type, label]) => (
@@ -514,6 +579,13 @@ export default function MobileController({ initialCode }) {
             </button>))}
         </div>
       )}
+      <div className="flex gap-1 justify-center flex-wrap">
+        {['Picasso! 🎨', 'What is that?! 😂', 'No way! 😱', 'Big brain 🧠'].map(q => (
+          <button key={q} type="button" onClick={() => socket.emit('chat:quick', { text: q })}
+            className="rounded-full bg-white/10 border border-white/15 px-2.5 py-0.5 text-[11px] font-bold active:scale-95">
+            {q}
+          </button>))}
+      </div>
       <div className="flex gap-1.5 justify-center flex-wrap">
         {REACTIONS.map(em => (
           <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}

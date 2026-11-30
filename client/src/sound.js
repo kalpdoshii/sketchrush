@@ -102,3 +102,16 @@ export const playRimshot = () => {
 export const playBuzzer = () => {
   tone(150, 0.28, { type: 'sawtooth', gain: 0.09, delay: 0, endFreq: 110 });
 };
+export const playThemeSwitch = () => {
+  tone(440, 0.06, { type: 'sine', gain: 0.08, delay: 0 });
+  tone(660, 0.08, { type: 'sine', gain: 0.08, delay: 0.05 });
+};
+export function speak(text) {
+  if (muted || typeof window === 'undefined' || !window.speechSynthesis) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  } catch {}
+}

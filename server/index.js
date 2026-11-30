@@ -129,9 +129,9 @@ function view(r, id) {
   return {
     code: r.code, phase: r.phase, hostId: r.hostId, drawerId: r.drawerId, coDrawerId: r.coDrawerId || null, rounds: r.rounds,
     round: r.round, turn: r.turn, turns: r.turns, timeLeft: Math.max(0, r.endsAt - Date.now()),
-    players: [...r.players.values()].map(({ id, name, avatar, score, online, streak, team, isBot, mood }) =>
-      ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })),
-    blanks: drawing ? [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('') : '',
+    players: [...r.players.values()].map(({ id, name, avatar, score, online, streak, team, isBot, mood, matchWins }) =>
+      ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', wins: matchWins || 0, bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })),
+    blanks: drawing ? (r.noBlanksMode ? '???' : [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('')) : '',
     word: r.phase === 'TURN_REVEAL' || (drawing && mine) ? r.word : null,
     choices: r.phase === 'WORD_SELECTION' && id === r.drawerId ? r.choices : null,
     correct: r.correct, drawerPoints: r.drawerPoints, feed: r.feed, you: id,
@@ -142,12 +142,18 @@ function view(r, id) {
     spyMode: Boolean(r.spyMode),
     inkMode: Boolean(r.inkMode),
     fogMode: Boolean(r.fogMode),
+    noBlanksMode: Boolean(r.noBlanksMode),
+    oneLineMode: Boolean(r.oneLineMode),
+    isSpectator: Boolean(id && r.spectators?.has(id)),
+    spectatorCount: r.spectators?.size || 0,
     suddenDeath: Boolean(r.suddenDeath),
     isSpy: Boolean(id && r.spyId === id),
     decoyWord: id && r.spyId === id && drawing ? r.decoyWord : null,
     spyResult: r.phase === 'TURN_REVEAL' ? r.spyResult : null,
     spyVoted: r.phase === 'SPY_VOTE' && id ? Boolean(r.spyVotes?.has(id)) : false,
     betPlaced: Boolean(id && r.bets?.has(id)),
+    finalTurn: Boolean(r.round >= r.rounds && !r.queue?.length),
+    allInPlaced: Boolean(id && r.allIns?.has(id)),
     relayPrompt, relayArt, relayDone,
     relayChains: r.phase === 'RELAY_REVEAL' ? r.relayChains : null,
     blitz: isBlitz(r),
@@ -167,6 +173,7 @@ function view(r, id) {
 function sync(r) {
   io.to(r.code + ':tv').emit('state:sync', view(r));
   for (const p of r.players.values()) if (p.online) io.to(p.id).emit('state:sync', view(r, p.id));
+  for (const sp of r.spectators?.values() || []) io.to(sp.id).emit('state:sync', view(r, sp.id));
 }
 const strokesOut = r => io.to(r.code).emit('draw:sync', r.strokes);
 function phase(r, name, next) {
@@ -233,7 +240,7 @@ function nextTurn(r) {
     const others = online(r).filter(p => p.id !== id && !p.isBot);
     if (others.length >= 2) coDrawerId = others[randomInt(others.length)].id;
   }
-  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
+  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
   const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
   const customPool = (r.customWords || []).filter(w => !r.used.has(w));
   if (r.customOnly && (r.customWords?.length || 0) >= 3) {
@@ -304,7 +311,12 @@ function endDrawing(r) {
 function reveal(r) {
   if (!['DRAWING', 'SPY_VOTE'].includes(r.phase)) return;
   clearBotTimers(r);
-  for (const p of r.players.values()) if (p.id !== r.drawerId && p.id !== r.coDrawerId && !guessed(r, p.id)) p.streak = 0;
+  for (const p of r.players.values()) {
+    if (p.id !== r.drawerId && p.id !== r.coDrawerId && !guessed(r, p.id)) {
+      p.streak = 0;
+      if (r.allIns?.has(p.id)) p.score = Math.floor(p.score / 2);
+    }
+  }
   if (r.strokes.length) {
     const d1 = r.players.get(r.drawerId)?.name || '';
     const d2 = r.coDrawerId ? r.players.get(r.coDrawerId)?.name : '';
@@ -337,12 +349,16 @@ function gameOver(r) {
     return startDrawing(r, w);
   }
   r.suddenDeath = false;
+  if (ranked[0] && ranked[0].score > 0) ranked[0].matchWins = (ranked[0].matchWins || 0) + 1;
   phase(r, 'GAME_OVER'); r.drawerId = null; r.coDrawerId = null; sync(r);
 }
 const addFeed = (r, item) => { r.feed = [...r.feed, { key: randomUUID(), ...item }].slice(-14); };
 
 io.on('connection', socket => {
-  const ctx = () => { const r = rooms.get(socket.data.code); return [r, r?.players.get(socket.data.id)]; };
+  const ctx = () => {
+    const r = rooms.get(socket.data.code);
+    return [r, r?.players.get(socket.data.id) || r?.spectators?.get(socket.data.id)];
+  };
   const on = (ev, fn) => socket.on(ev, (data, ack) => fn(data || {}, typeof ack === 'function' ? ack : () => {}));
   function attach(r, p) {
     clearTimeout(p.dropTimer); p.online = true;
@@ -371,7 +387,14 @@ io.on('connection', socket => {
     name = String(name || '').trim().slice(0, 14);
     if (!r) return ack({ error: 'Room not found. Check the code on the TV.' });
     if (!name) return ack({ error: 'Enter your name.' });
-    if (r.players.size >= 10) return ack({ error: 'This room is full.' });
+    if (r.players.size >= 10 || r.phase !== 'WAITING') {
+      r.spectators ||= new Map();
+      const sp = { id: randomUUID(), name, avatar: Number.isInteger(avatar) ? avatar : 0, isSpectator: true };
+      r.spectators.set(sp.id, sp);
+      socket.data = { code: r.code, id: sp.id }; socket.join([r.code, sp.id]);
+      ack({ playerId: sp.id }); socket.emit('draw:sync', r.strokes); sync(r);
+      return;
+    }
     const used = new Set([...r.players.values()].map(q => q.avatar));
     if (Number.isInteger(avatar) && avatar >= 0 && avatar < AVATAR_COUNT) {
       if (used.has(avatar)) return ack({ error: 'That character was just taken. Pick another.' });
@@ -405,7 +428,7 @@ io.on('connection', socket => {
     r.players.set(b.id, b);
     sync(r);
   });
-  on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode }) => {
+  on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }) => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
@@ -417,6 +440,8 @@ io.on('connection', socket => {
     r.spyMode = Boolean(spyMode);
     r.inkMode = Boolean(inkMode);
     r.fogMode = Boolean(fogMode);
+    r.noBlanksMode = Boolean(noBlanksMode);
+    r.oneLineMode = Boolean(oneLineMode);
     let ti = 0;
     for (const q of r.players.values()) { q.streak = 0; q.rerollUsed = false; q.team = r.teamMode ? (ti++ % 2 === 0 ? 'orange' : 'blue') : null; }
     r.stats = { fastest: null, close: new Map(), fav: new Map() };
@@ -499,11 +524,12 @@ io.on('connection', socket => {
   const points = a => (Array.isArray(a) ? a.slice(0, 100) : [])
     .filter(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite))
     .map(q => q.map(v => Math.min(1, Math.max(0, v))));
-  on('draw:start', ({ id, color, size, pts, mirror, shape }) => {
+  on('draw:start', ({ id, color, size, pts, mirror, shape, brushType }) => {
     const r = drawer();
     if (!r || r.strokes.length >= 1000 || (color !== 'rainbow' && !/^#[0-9a-f]{6}$/i.test(color))) return;
     const sh = ['free', 'line', 'circle', 'box'].includes(shape) ? shape : 'free';
-    const s = { id: String(id), color, size: Math.min(0.08, Math.max(0.002, +size || 0.01)), mirror: Boolean(mirror), shape: sh, points: points(pts) };
+    const bt = ['pen', 'spray', 'marker'].includes(brushType) ? brushType : 'pen';
+    const s = { id: String(id), color, size: Math.min(0.08, Math.max(0.002, +size || 0.01)), mirror: Boolean(mirror), shape: sh, brushType: bt, points: points(pts) };
     r.strokes.push(s); socket.to(r.code).emit('draw:start', s);
   });
   on('draw:move', ({ id, pts, replaceEnd }) => {
@@ -572,6 +598,15 @@ io.on('connection', socket => {
     r.bets.add(p.id);
     sync(r);
   });
+  on('allin:place', () => {
+    const [r, p] = ctx();
+    const isFinal = r?.round >= r?.rounds && !r?.queue?.length;
+    if (!p || r.phase !== 'DRAWING' || !isFinal || p.id === r.drawerId || p.id === r.coDrawerId || guessed(r, p.id) || p.score <= 0) return;
+    r.allIns ||= new Set();
+    if (r.allIns.has(p.id)) return;
+    r.allIns.add(p.id);
+    sync(r);
+  });
   on('spy:vote', ({ targetId }) => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'SPY_VOTE' || r.spyVotes?.has(p.id) || !r.players.has(targetId)) return;
@@ -589,31 +624,48 @@ io.on('connection', socket => {
     socket.data.lastTaunt = now;
     io.to(r.code + ':tv').emit('taunt', { id: randomUUID(), kind, name: p.name });
   });
+  const QUICK_CHATS = new Set(['Picasso! 🎨', 'What is that?! 😂', 'No way! 😱', 'Big brain 🧠']);
+  on('chat:quick', ({ text }) => {
+    const [r, p] = ctx();
+    if (!p || !QUICK_CHATS.has(text)) return;
+    const now = Date.now();
+    if (now - (socket.data.lastQuick || 0) < 2000) return;
+    socket.data.lastQuick = now;
+    addFeed(r, { name: p.name, avatar: p.avatar, text });
+    sync(r);
+  });
   on('guess', ({ text }, ack) => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'DRAWING' || p.id === r.drawerId || p.id === r.coDrawerId || guessed(r, p.id)) return;
     const g = norm(text).slice(0, 40), gs = squash(g), ws = squash(r.word); if (!gs) return;
     if (gs === ws) { // 'autorickshaw' matches 'Auto Rickshaw'
-      const mult = isBlitz(r) ? 2 : 1;
+      const mult = (isBlitz(r) ? 2 : 1) * (r.noBlanksMode ? 1.5 : 1);
       p.streak = (p.streak || 0) + 1;
       const bonus = p.streak >= 2 ? 50 : 0;
-      const turnDur = isBlitz(r) ? 30000 : TIME.DRAWING;
+      const turnDur = r.suddenDeath ? 20000 : isBlitz(r) ? 30000 : TIME.DRAWING;
       const elapsed = Math.max(0, turnDur - Math.max(0, r.endsAt - Date.now()));
       const betWin = r.bets?.has(p.id) && elapsed <= 20000 ? 150 : 0;
-      const pts = RANK[Math.min(r.correct.length, 4)] * mult + bonus + betWin;
+      const lightning = elapsed <= 8000 ? 50 : 0;
+      let pts = Math.round(RANK[Math.min(r.correct.length, 4)] * mult) + bonus + betWin + lightning;
+      if (r.allIns?.has(p.id)) pts *= 2;
       p.score += pts; r.correct.push({ id: p.id, name: p.name, points: pts });
+      if (lightning) io.to(r.code + ':tv').emit('lightning', { id: randomUUID(), name: p.name });
       if (r.stats && (!r.stats.fastest || elapsed < r.stats.fastest.ms)) r.stats.fastest = { name: p.name, ms: elapsed };
       const d = r.players.get(r.drawerId); if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; }
       addFeed(r, { ok: true, name: p.name, avatar: p.avatar, streak: p.streak });
       ack({ correct: true, streak: p.streak }); sync(r); checkAll(r);
     } else if (gs.includes(ws) || lev(gs, ws) <= (ws.length <= 4 ? 1 : 2)) {
       if (r.stats) r.stats.close.set(p.id, (r.stats.close.get(p.id) || 0) + 1);
-      ack({ close: true }); // kept off the TV so it can't leak the answer
+      ack({ close: true, temp: 'hot' }); // kept off the TV so it can't leak the answer
     }
-    else { addFeed(r, { name: p.name, avatar: p.avatar, text: g }); ack({}); sync(r); }
+    else {
+      const temp = lev(gs, ws) <= 4 ? 'warm' : 'cold';
+      addFeed(r, { name: p.name, avatar: p.avatar, text: g }); ack({ temp }); sync(r);
+    }
   });
   socket.on('disconnect', async () => {
     const [r, p] = ctx(); if (!p) return;
+    if (p.isSpectator) { r.spectators?.delete(p.id); sync(r); return; }
     if ((await io.in(p.id).fetchSockets()).length) return;
     p.online = false; sync(r); checkAll(r);
     clearTimeout(p.dropTimer);
