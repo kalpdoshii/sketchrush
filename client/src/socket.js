@@ -1,11 +1,12 @@
 import { io } from 'socket.io-client';
 import { useEffect, useState } from 'react';
-export const socket = io();
+export const socket = io(SERVER_URL);
 
 // Stroke store lives outside React so no stroke is missed before a canvas mounts.
 let strokes = [];
 const subs = new Set();
 const changed = () => subs.forEach(f => f());
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
 export const getStrokes = () => strokes;
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 export const addStroke = s => { strokes.push(s); changed(); };
