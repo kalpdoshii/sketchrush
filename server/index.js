@@ -7,7 +7,14 @@ import WORDS from './words.js';
 
 const app = express();
 const http = createServer(app);
-const io = new Server(http, { connectionStateRecovery: { maxDisconnectionDuration: 120000 } });
+const io = new Server(http, {
+  cors: {
+    origin: process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',') : '*',
+    methods: ['GET', 'POST'],
+  },
+  connectionStateRecovery: { maxDisconnectionDuration: 120000 },
+});
+app.get('/', (_, res) => res.send('OK'));
 app.get('/api/ip', (_, res) => res.json({ ip: Object.values(os.networkInterfaces()).flat()
   .find(n => n.family === 'IPv4' && !n.internal)?.address }));
 
@@ -202,4 +209,5 @@ setInterval(() => { // delete rooms left empty for 10 minutes
     if (r.idle >= 10) { clearTimeout(r.timer); clearTimeout(r.hintTimer); rooms.delete(code); }
   }
 }, 60000);
-http.listen(3001, '0.0.0.0', () => console.log('SketchRush server on :3001'));
+const PORT = process.env.PORT || 3001;
+http.listen(PORT, '0.0.0.0', () => console.log(`SketchRush server on :${PORT}`));
