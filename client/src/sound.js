@@ -60,3 +60,33 @@ export const playFanfare = () => {
     tone(f, i === 3 ? 0.45 : 0.16, { type: 'triangle', gain: 0.13, delay: i * 0.11 })
   );
 };
+
+let musicTimer = null;
+let musicMuted = false;
+let musicFast = false;
+let stepIdx = 0;
+const BASS = [130.81, 130.81, 164.81, 196.0, 146.83, 146.83, 174.61, 196.0];
+const LEAD = [523.25, 0, 659.25, 783.99, 587.33, 0, 698.46, 783.99];
+
+function tickMusic() {
+  if (muted || musicMuted || !ctx || ctx.state !== 'running') return;
+  const i = stepIdx++ % BASS.length;
+  tone(BASS[i], 0.14, { type: 'triangle', gain: 0.035 });
+  if (LEAD[i]) tone(LEAD[i], 0.09, { type: 'sine', gain: 0.025, delay: 0.02 });
+}
+
+export const isMusicMuted = () => musicMuted;
+export const setMusicMuted = v => {
+  musicMuted = Boolean(v);
+  if (musicMuted) stopMusic();
+};
+export function startMusic(fast = false) {
+  if (muted || musicMuted) return;
+  if (musicTimer && musicFast === fast) return;
+  stopMusic();
+  musicFast = fast;
+  musicTimer = setInterval(tickMusic, fast ? 200 : 280);
+}
+export function stopMusic() {
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+}

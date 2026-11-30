@@ -11,7 +11,13 @@ export const socket = io(SERVER_URL);
 export const getStrokes = () => strokes;
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 export const addStroke = s => { strokes.push(s); changed(); };
-export const extendStroke = ({ id, pts }) => { strokes.find(s => s.id === id)?.points.push(...pts); changed(); };
+export const extendStroke = ({ id, pts, replaceEnd }) => {
+  const s = strokes.find(x => x.id === id);
+  if (!s || !pts?.length) return;
+  if (replaceEnd && s.points.length > 1) s.points[1] = pts[0];
+  else s.points.push(...pts);
+  changed();
+};
 socket.on('draw:sync', s => { strokes = s; changed(); });
 socket.on('draw:start', addStroke);
 socket.on('draw:move', extendStroke);

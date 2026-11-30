@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import DrawingCanvas from './DrawingCanvas.jsx';
+import DrawingCanvas, { THEMES, downloadDrawingPng } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 
@@ -23,7 +23,14 @@ export default function MobileController({ initialCode }) {
   const [size, setSize] = useState(SIZES[1]);
   const [eraser, setEraser] = useState(false);
   const [fillMode, setFillMode] = useState(false);
+  const [mirror, setMirror] = useState(false);
+  const [shape, setShape] = useState('free');
   const [rounds, setRounds] = useState(2);
+  const [chaos, setChaos] = useState(false);
+  const [teamMode, setTeamMode] = useState(false);
+  const [customOnly, setCustomOnly] = useState(false);
+  const [customWord, setCustomWord] = useState('');
+  const [customMsg, setCustomMsg] = useState('');
   const secs = useSeconds(s?.deadline);
   const turnKey = s ? `${s.round}-${s.turn}` : '';
 
@@ -97,21 +104,87 @@ export default function MobileController({ initialCode }) {
       <h2 className="text-4xl font-extrabold">{title}</h2><p className="text-xl">{sub}</p>
     </div>);
 
+  const submitCustom = e => {
+    e.preventDefault();
+    if (!customWord.trim()) return;
+    socket.emit('word:submit', { word: customWord }, r => {
+      if (r.error) setCustomMsg(r.error);
+      else { setCustomWord(''); setCustomMsg('Added!'); setTimeout(() => setCustomMsg(''), 1500); }
+    });
+  };
+  const secretWordBox = (
+    <form onSubmit={submitCustom} className="w-full space-y-1.5 pt-1">
+      <div className="flex gap-2">
+        <input className="field flex-1 text-base py-2" placeholder="Add secret word (optional)" maxLength={24}
+          value={customWord} onChange={e => setCustomWord(e.target.value)} />
+        <button className="btn py-2 px-4 text-base" disabled={customWord.trim().length < 2}>Add</button>
+      </div>
+      {(customMsg || s.customCount > 0) && (
+        <p className="text-xs text-orange-200/80">{customMsg || `${s.customCount} secret word${s.customCount === 1 ? '' : 's'} in pool`}</p>
+      )}
+    </form>
+  );
+
   let body;
   if (s.phase === 'WAITING') body = host ? (
-    <div className="m-auto w-full text-center space-y-4">
-      <Avatar id={me?.avatar} className="w-20 h-20 mx-auto" />
+    <div className="m-auto w-full text-center space-y-3">
+      <Avatar id={me?.avatar} className="w-16 h-16 mx-auto" />
       <h2 className="text-3xl font-bold">You’re the host</h2>
       <p>Rounds</p>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
-        <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-3xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n}</button>))}</div>
-      <button className="btn w-full text-2xl" disabled={count < 2} onClick={() => socket.emit('game:start', { rounds })}>Start Game</button>
+        <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-2xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n}</button>))}</div>
+      <button type="button" onClick={() => setChaos(c => !c)}
+        className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+        ⚡ Chaos Mode (50pt Sabotages): {chaos ? 'ON' : 'OFF'}
+      </button>
+      <button type="button" onClick={() => setTeamMode(t => !t)}
+        className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+        ⚔️ Team Battle (Blaze vs Frost): {teamMode ? 'ON' : 'OFF'}
+      </button>
+      {s.customCount >= 3 && (
+        <button type="button" onClick={() => setCustomOnly(v => !v)}
+          className={`w-full rounded-2xl border py-2 px-3 text-sm font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          📝 Words: {customOnly ? 'Custom Only' : 'Mixed (Built-in + Custom)'}
+        </button>
+      )}
+      {secretWordBox}
+      <button className="btn w-full text-2xl" disabled={count < 2} onClick={() => socket.emit('game:start', { rounds, chaos, customOnly, teamMode })}>Start Game</button>
       <p>{count} of 10 players joined</p>
     </div>
-  ) : wait('You’re in!', 'Waiting for the host to start.');
+  ) : (
+    <div className="m-auto w-full text-center space-y-4">
+      {wait('You’re in!', 'Waiting for the host to start.')}
+      {secretWordBox}
+    </div>
+  );
+  else if (s.phase === 'ART_VOTE') body = (
+    <div className="m-auto w-full space-y-3 text-center">
+      <h2 className="text-2xl font-extrabold">🗳️ Vote Best Drawing!</h2>
+      <p className="text-sm text-orange-200/80">Winner gets +150 bonus pts</p>
+      {s.voted ? (
+        <p className="rounded-2xl bg-emerald-600/80 p-4 text-xl font-bold">Vote locked in! Watch the TV.</p>
+      ) : (
+        <div className="space-y-2">
+          {s.gallery?.map(g => (
+            <button key={g.id} type="button" onClick={() => socket.emit('art:vote', { artId: g.id })}
+              className="btn w-full text-lg flex items-center justify-between px-4">
+              <span>“{g.word}”</span>
+              <span className="text-sm opacity-85">by {g.drawer}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   else if (s.phase === 'GAME_OVER') body = (
-    <div className="m-auto flex flex-col items-center gap-4 text-center">
+    <div className="m-auto flex flex-col items-center gap-3 text-center">
       {wait('Game over', `You finished #${rank} with ${me?.score} pts.`)}
+      {s.bestTurn && (
+        <button type="button" onClick={() => downloadDrawingPng(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme)}
+          className="rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-base font-bold">
+          🎨 Save Drawing of the Match
+        </button>
+      )}
       {host && <button className="btn" onClick={() => socket.emit('game:again')}>Play Again</button>}
     </div>);
   else if (s.phase === 'TURN_REVEAL') body = (
@@ -131,28 +204,55 @@ export default function MobileController({ initialCode }) {
       {s.choices?.map(w => <button key={w} className="btn w-full text-2xl" onClick={() => socket.emit('word:choose', { word: w })}>{w}</button>)}
     </div>
   ) : wait('Get ready', `${drawer?.name} is choosing a word.`);
-  else if (drawing) body = (
-    <div className="flex-1 min-h-0 flex flex-col justify-center gap-2">
-      <div className="flex items-center justify-between rounded-2xl bg-white/10 border border-white/15 px-3 py-1">
-        <span className="text-xs text-white/60">Word Blanks</span>
-        <span className="font-mono text-lg tracking-[.25em] whitespace-pre">{s.blanks}</span>
+  else if (drawing) {
+    const activeTheme = s.theme || 'white';
+    const palette = [...(activeTheme === 'white' ? COLORS : ['#ffffff', ...COLORS.slice(1)]), 'rainbow'];
+    const activeColor = activeTheme !== 'white' && color === '#111111' ? '#ffffff' : color;
+    const eraserColor = (THEMES[activeTheme] || THEMES.white).bg;
+    body = (
+    <div className="flex-1 min-h-0 flex flex-col justify-center gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-lg truncate">Draw: <b>{s.word}</b></p>
+        <div className="flex gap-1 shrink-0">
+          {[['white', '⬜'], ['chalk', '🟩'], ['neon', '✨']].map(([t, ic]) => (
+            <button key={t} type="button" onClick={() => socket.emit('draw:theme', { theme: t })}
+              className={`px-2 py-0.5 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
+              {ic}
+            </button>))}
+        </div>
       </div>
-      <p className="text-center text-xl">Draw: <b>{s.word}</b></p>
-      <DrawingCanvas className="w-full max-w-[46dvh] mx-auto" fillMode={fillMode} brush={{ color: eraser ? '#ffffff' : color, size }} />
-      <div className="grid grid-cols-8 gap-1.5 px-1">{COLORS.map(c => (
-        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && color === c} onClick={() => { setColor(c); setEraser(false); }}
-          style={{ background: c }} className={`aspect-square rounded-full border-2 ${!eraser && color === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
-      <div className="grid grid-cols-4 gap-2">
+      {s.sabotage && (
+        <p className="text-center text-xs font-extrabold uppercase tracking-wider text-amber-300 bg-amber-500/20 border border-amber-400/40 rounded-full py-1 px-3 mx-auto">
+          ⚡ {s.sabotage.by} hit you with {s.sabotage.type === 'flip' ? '🙃 Flip!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : '🤏 Tiny Brush!'}
+        </p>
+      )}
+      <DrawingCanvas className="w-full max-w-[40dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape}
+        flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
+        brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
+      <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
+        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && activeColor === c} onClick={() => { setColor(c); setEraser(false); }}
+          style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
+          className={`aspect-square rounded-full border-2 ${!eraser && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {[['free', '✏️'], ['line', '📏'], ['circle', '⭕'], ['box', '⬜']].map(([sh, ic]) => (
+          <button key={sh} type="button" onClick={() => { setShape(sh); setFillMode(false); setEraser(false); }} className={tool(!fillMode && !eraser && shape === sh)}>
+            {ic}
+          </button>))}
         {SIZES.map((z, i) => (
           <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={!fillMode && size === z}
             onClick={() => { setSize(z); setFillMode(false); }} className={tool(!fillMode && size === z)}>
             <span className="rounded-full bg-white" style={{ width: 6 + i * 7, height: 6 + i * 7 }} /></button>))}
         <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); }}>Fill</button>
-        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); }}>Eraser</button>
-        <button className={tool(false)} onClick={() => socket.emit('draw:undo')}>Undo</button>
-        <button className={`${tool(false)} col-span-2`} onClick={() => socket.emit('draw:clear')}>Clear</button>
+        <button className={tool(mirror)} onClick={() => setMirror(m => !m)}>🪞</button>
+        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); setShape('free'); }}>Eraser</button>
+        <button className={tool(false)} disabled={s.hintUsed} onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
+        <div className="grid grid-cols-2 gap-1">
+          <button className={tool(false)} onClick={() => socket.emit('draw:undo')}>↩</button>
+          <button className={tool(false)} onClick={() => socket.emit('draw:clear')}>🗑</button>
+        </div>
       </div>
     </div>);
+  }
   else body = (
     <div className="flex-1 min-h-0 flex flex-col gap-3 text-center">
       <div>
@@ -169,6 +269,15 @@ export default function MobileController({ initialCode }) {
       <div role="status" className="h-10 grid place-items-center">
         {toast && <span className={`px-4 py-1.5 rounded-full text-xl font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
       </div>
+      {s.chaos && !s.sabotage && (me?.score ?? 0) >= 50 && (
+        <div className="flex gap-1.5 justify-center">
+          {[['flip', '🙃 Flip'], ['blind', '🕶️ Blind'], ['tiny', '🤏 Tiny']].map(([type, label]) => (
+            <button key={type} type="button" onClick={() => socket.emit('sabotage', { type })}
+              className="rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-extrabold text-amber-200 active:scale-95 transition">
+              {label} (50)
+            </button>))}
+        </div>
+      )}
       <div className="flex gap-2 justify-center">
         {REACTIONS.map(em => (
           <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
@@ -188,8 +297,19 @@ export default function MobileController({ initialCode }) {
   return (
     <main className="h-dvh overflow-hidden flex flex-col p-3 gap-2 select-none">
       <header className="glass flex items-center justify-between px-3 py-1.5 font-bold">
-        <span className="flex items-center gap-2 min-w-0"><Avatar id={me?.avatar} className="w-9 h-9" /><span className="truncate">{me?.name}</span></span>
-        <span className="shrink-0">{['DRAWING', 'WORD_SELECTION'].includes(s.phase) && `${secs}s  |  `}{me?.score} pts</span>
+        <span className="flex items-center gap-2 min-w-0">
+          <Avatar id={me?.avatar} className="w-9 h-9" />
+          <span className="truncate">{me?.name}</span>
+          {s.teamMode && me?.team && (
+            <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${me.team === 'orange' ? 'bg-orange-500/30 text-orange-200' : 'bg-sky-500/30 text-sky-200'}`}>
+              {me.team === 'orange' ? '🔥' : '❄️'}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 flex items-center gap-1.5">
+          {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-extrabold">🔥 2X</span>}
+          {['DRAWING', 'WORD_SELECTION'].includes(s.phase) && `${secs}s  |  `}{me?.score} pts
+        </span>
       </header>
       {body}
     </main>);

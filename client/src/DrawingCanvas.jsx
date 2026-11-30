@@ -3,6 +3,12 @@ import { socket, getStrokes, subscribe, addStroke, extendStroke } from './socket
 
 const W = 1200, H = 900; // 4:3 on phone and TV, so shapes never distort
 
+export const THEMES = {
+  white: { bg: '#ffffff', glow: false },
+  chalk: { bg: '#163024', glow: false },
+  neon: { bg: '#09090b', glow: true },
+};
+
 function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -56,26 +62,97 @@ function floodFill(ctx, sx, sy, hex) {
   ctx.putImageData(img, 0, 0);
 }
 
-function drawStroke(c, s, maxPoints = Infinity) {
+function drawStroke(c, s, maxPoints = Infinity, themeObj = THEMES.white) {
   if (s.type === 'fill') {
+    c.shadowBlur = 0;
     floodFill(c, Math.round(s.x * W), Math.round(s.y * H), s.color);
     return;
   }
   if (!s.points?.length) return;
   const count = Math.min(s.points.length, maxPoints);
   if (count <= 0) return;
-  c.strokeStyle = s.color;
+  const rainbow = s.color === 'rainbow';
+  const isEraser = !rainbow && s.color.toLowerCase() === themeObj.bg;
+  c.shadowBlur = themeObj.glow && !isEraser ? 16 : 0;
   c.lineWidth = s.size * W;
-  c.beginPath();
-  c.moveTo(s.points[0][0] * W, s.points[0][1] * H);
-  for (let i = 0; i < count; i++) c.lineTo(s.points[i][0] * W, s.points[i][1] * H);
-  c.stroke();
+
+  const trace = mirrorX => {
+    const mx = x => (mirrorX ? 1 - x : x) * W;
+    const p0 = s.points[0];
+    if (s.shape && s.shape !== 'free') {
+      const p1 = s.points[count - 1] || p0;
+      const x0 = mx(p0[0]), y0 = p0[1] * H, x1 = mx(p1[0]), y1 = p1[1] * H;
+      c.strokeStyle = rainbow ? '#fb923c' : s.color;
+      c.shadowColor = c.strokeStyle;
+      c.beginPath();
+      if (s.shape === 'line') { c.moveTo(x0, y0); c.lineTo(x1, y1); }
+      else if (s.shape === 'box') { c.rect(x0, y0, x1 - x0, y1 - y0); }
+      else if (s.shape === 'circle') {
+        c.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.max(1, Math.abs(x1 - x0) / 2), Math.max(1, Math.abs(y1 - y0) / 2), 0, 0, Math.PI * 2);
+      }
+      c.stroke();
+      return;
+    }
+    if (rainbow) {
+      if (count === 1) {
+        c.strokeStyle = 'hsl(0, 95%, 55%)'; c.shadowColor = c.strokeStyle;
+        c.beginPath(); c.moveTo(mx(p0[0]), p0[1] * H); c.lineTo(mx(p0[0]), p0[1] * H); c.stroke();
+        return;
+      }
+      for (let i = 1; i < count; i++) {
+        c.strokeStyle = `hsl(${(i * 12) % 360}, 95%, 55%)`;
+        c.shadowColor = c.strokeStyle;
+        c.beginPath();
+        c.moveTo(mx(s.points[i - 1][0]), s.points[i - 1][1] * H);
+        c.lineTo(mx(s.points[i][0]), s.points[i][1] * H);
+        c.stroke();
+      }
+      return;
+    }
+    c.strokeStyle = s.color;
+    c.shadowColor = s.color;
+    c.beginPath();
+    c.moveTo(mx(p0[0]), p0[1] * H);
+    for (let i = 0; i < count; i++) c.lineTo(mx(s.points[i][0]), s.points[i][1] * H);
+    c.stroke();
+  };
+  trace(false);
+  if (s.mirror) trace(true);
+  c.shadowBlur = 0;
 }
 
-export default function DrawingCanvas({ brush, fillMode = false, replay = false, className = '', fit = false }) {
+export function downloadDrawingPng(strokes, word, drawer, theme = 'white') {
+  const themeObj = THEMES[theme] || THEMES.white;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H + 72;
+  const c = canvas.getContext('2d');
+  c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
+  c.lineCap = c.lineJoin = 'round';
+  for (const s of strokes) drawStroke(c, s, Infinity, themeObj);
+  c.fillStyle = '#170b16'; c.fillRect(0, H, W, 72);
+  c.fillStyle = '#fdba74'; c.font = 'bold 34px system-ui, sans-serif';
+  c.fillText(`"${word}"`, 28, H + 47);
+  c.fillStyle = '#fff7ed'; c.font = '24px system-ui, sans-serif'; c.textAlign = 'right';
+  c.fillText(`drawn by ${drawer} • SketchRush`, W - 28, H + 45);
+  const a = document.createElement('a');
+  a.download = `sketchrush-${word.toLowerCase().replace(/\s+/g, '-')}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
   const ref = useRef(), active = useRef(null);
+  const themeObj = THEMES[theme] || THEMES.white;
 
   useEffect(() => {
+    if (customStrokes) {
+      const c = ref.current?.getContext('2d');
+      if (!c) return;
+      c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
+      c.lineCap = c.lineJoin = 'round';
+      for (const s of customStrokes) drawStroke(c, s, Infinity, themeObj);
+      return;
+    }
     if (replay) {
       const list = getStrokes();
       const totalOps = list.reduce((sum, s) => sum + (s.type === 'fill' ? 12 : s.points?.length || 0), 0);
@@ -89,16 +166,16 @@ export default function DrawingCanvas({ brush, fillMode = false, replay = false,
         let budget = Math.max(1, Math.floor(progress * totalOps));
         const c = ref.current?.getContext('2d');
         if (!c) return;
-        c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+        c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
         c.lineCap = c.lineJoin = 'round';
         for (const s of list) {
           if (budget <= 0) break;
           if (s.type === 'fill') {
-            if (budget >= 1) drawStroke(c, s);
+            if (budget >= 1) drawStroke(c, s, Infinity, themeObj);
             budget -= 12;
           } else {
             const len = s.points?.length || 0;
-            drawStroke(c, s, budget);
+            drawStroke(c, s, budget, themeObj);
             budget -= len;
           }
         }
@@ -113,40 +190,46 @@ export default function DrawingCanvas({ brush, fillMode = false, replay = false,
       frame = 0;
       const c = ref.current?.getContext('2d');
       if (!c) return;
-      c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+      c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
       c.lineCap = c.lineJoin = 'round';
-      for (const s of getStrokes()) drawStroke(c, s);
+      for (const s of getStrokes()) drawStroke(c, s, Infinity, themeObj);
     };
     const queue = () => { frame ||= requestAnimationFrame(paint); };
     paint();
     const off = subscribe(queue);
     return () => { off(); cancelAnimationFrame(frame); };
-  }, [replay]);
+  }, [replay, customStrokes, themeObj.bg, themeObj.glow]);
 
   const point = e => {
     const b = ref.current.getBoundingClientRect();
-    return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height].map(v => Math.min(1, Math.max(0, v)));
+    let x = (e.clientX - b.left) / b.width;
+    let y = (e.clientY - b.top) / b.height;
+    if (flip) { x = 1 - x; y = 1 - y; }
+    return [x, y].map(v => Math.min(1, Math.max(0, v)));
   };
 
   const down = e => {
     if (!brush || active.current) return;
     const [x, y] = point(e);
     if (fillMode) {
-      const f = { id: `${Date.now()}-${Math.random()}`, type: 'fill', color: brush.color, x, y };
+      const col = brush.color === 'rainbow' ? '#fb923c' : brush.color;
+      const f = { id: `${Date.now()}-${Math.random()}`, type: 'fill', color: col, x, y };
       socket.emit('draw:fill', f);
       addStroke(f);
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    const s = { id: `${Date.now()}-${Math.random()}`, ...brush, points: [[x, y]] };
-    active.current = { id: s.id, pointer: e.pointerId };
-    socket.emit('draw:start', { ...brush, id: s.id, pts: [...s.points] });
+    const pts = shape !== 'free' ? [[x, y], [x, y]] : [[x, y]];
+    const s = { id: `${Date.now()}-${Math.random()}`, ...brush, mirror, shape, points: pts };
+    active.current = { id: s.id, pointer: e.pointerId, shape };
+    socket.emit('draw:start', { ...brush, id: s.id, mirror, shape, pts: [...pts] });
     addStroke(s);
   };
 
   const move = e => {
     if (active.current?.pointer !== e.pointerId) return;
-    const data = { id: active.current.id, pts: [point(e)] };
+    const replaceEnd = active.current.shape !== 'free';
+    const data = { id: active.current.id, pts: [point(e)], replaceEnd };
     socket.emit('draw:move', data); extendStroke(data);
   };
 
@@ -154,5 +237,5 @@ export default function DrawingCanvas({ brush, fillMode = false, replay = false,
 
   return <canvas ref={ref} width={W} height={H} onPointerDown={down} onPointerMove={move}
     onPointerUp={up} onPointerCancel={up}
-    className={`block ${fit ? 'max-h-full max-w-full w-auto h-auto aspect-[4/3] bg-white rounded-2xl shadow-2xl' : 'aspect-[4/3] bg-white rounded-2xl'} ${className}`} style={{ touchAction: 'none' }} />;
+    className={`block ${fit ? 'max-h-full max-w-full w-auto h-auto aspect-[4/3] bg-white rounded-2xl shadow-2xl' : 'aspect-[4/3] bg-white rounded-2xl'} ${flip ? 'rotate-180' : ''} ${blind ? 'opacity-10' : ''} ${className}`} style={{ touchAction: 'none' }} />;
 }
