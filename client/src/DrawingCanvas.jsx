@@ -44,5 +44,5 @@ export default function DrawingCanvas({ brush, className = '', fit = false }) {
   const up = e => { if (active.current?.pointer === e.pointerId) active.current = null; };
   return <canvas ref={ref} width={W} height={H} onPointerDown={down} onPointerMove={move}
     onPointerUp={up} onPointerCancel={up}
-    className={`block ${fit ? 'w-full h-full object-contain' : 'aspect-[4/3] bg-white rounded-2xl'} ${className}`} style={{ touchAction: 'none' }} />;
+    className={`block ${fit ? 'max-h-full max-w-full w-auto h-auto aspect-[4/3] bg-white rounded-2xl shadow-2xl' : 'aspect-[4/3] bg-white rounded-2xl'} ${className}`} style={{ touchAction: 'none' }} />;
 }

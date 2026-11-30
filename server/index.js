@@ -3,7 +3,7 @@ import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { randomUUID, randomInt } from 'crypto';
 import os from 'os';
-import WORDS from './words.js';
+import WORDS, { EASY, MEDIUM, HARD } from './words.js';
 
 const app = express();
 const http = createServer(app);
@@ -72,8 +72,12 @@ function nextTurn(r) {
     if (r.players.get(next)?.online) id = next;
   }
   Object.assign(r, { drawerId: id, word: '', correct: [], drawerPoints: 0, strokes: [], hints: new Set() });
-  let pool = WORDS.filter(w => !r.used.has(w));
-  if (pool.length < 3) { r.used.clear(); pool = [...WORDS]; }
+  const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+  let pool = tier.filter(w => !r.used.has(w));
+  if (pool.length < 3) {
+    for (const w of tier) r.used.delete(w);
+    pool = [...tier];
+  }
   r.choices = [0, 1, 2].map(() => pool.splice(randomInt(pool.length), 1)[0]);
   phase(r, 'WORD_SELECTION', () => startDrawing(r, r.choices[randomInt(3)]));
   strokesOut(r); sync(r);
@@ -154,6 +158,7 @@ io.on('connection', socket => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'GAME_OVER') return;
     for (const q of r.players.values()) { q.score = 0; if (!q.online) r.players.delete(q.id); }
+    r.used.clear();
     Object.assign(r, { correct: [], strokes: [], feed: [] });
     phase(r, 'WAITING'); strokesOut(r); sync(r);
   });
