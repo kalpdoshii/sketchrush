@@ -1,4 +1,1 @@
-{ "name": "sketchrush-client", "private": true, "type": "module",
-  "scripts": { "dev": "vite", "build": "vite build" },
-  "dependencies": { "react": "^18.3.1", "react-dom": "^18.3.1", "socket.io-client": "^4.8.1", "qrcode.react": "^4.2.0" },
-  "devDependencies": { "vite": "^6.0.0", "@vitejs/plugin-react": "^4.3.4", "tailwindcss": "^4.0.0", "@tailwindcss/vite": "^4.0.0" } }
+{"name":"sketchrush-client","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"@vercel/analytics":"^2.0.1","qrcode.react":"^4.2.0","react":"^18.3.1","react-dom":"^18.3.1","socket.io-client":"^4.8.1"},"devDependencies":{"@tailwindcss/vite":"^4.0.0","@vitejs/plugin-react":"^4.3.4","tailwindcss":"^4.0.0","vite":"^6.0.0"}}
