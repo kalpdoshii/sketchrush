@@ -58,7 +58,7 @@ export default function TVView() {
 
   if (!s) return <p className="p-10 text-3xl">Connecting to server…</p>;
 
-  const total = s.phase === 'DRAWING' ? (s.blitz ? 30 : 60) : TOTAL[s.phase];
+  const total = s.phase === 'DRAWING' ? (s.suddenDeath ? 20 : s.blitz ? 30 : 60) : TOTAL[s.phase];
   const pct = total ? Math.min(100, (ms / (total * 1000)) * 100) : 0;
   const urgent = s.phase === 'DRAWING' && secs <= 10;
   const byId = Object.fromEntries(s.players.map(p => [p.id, p]));
@@ -70,18 +70,30 @@ export default function TVView() {
   const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE', spyVote = s.phase === 'SPY_VOTE', relay = s.phase.startsWith('RELAY_');
   const toggleMute = () => { unlockAudio(); const next = !muted; setMuted(next); setMuteUI(next); if (next) stopMusic(); };
   const toggleMusic = () => { unlockAudio(); const next = !musicOff; setMusicMuted(next); setMusicUI(next); };
+  const toggleFull = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  };
   const blazeScore = s.teamMode ? s.players.filter(p => p.team === 'orange').reduce((a, b) => a + b.score, 0) : 0;
   const frostScore = s.teamMode ? s.players.filter(p => p.team === 'blue').reduce((a, b) => a + b.score, 0) : 0;
 
   let stage;
   if (lobby) stage = (
-    <div className="h-full flex items-center justify-center gap-[5vw]">
-      <div className="bg-white p-[1.2vw] rounded-3xl"><QRCodeSVG value={url} className="w-[20vw] h-[20vw]" /></div>
-      <div>
-        <h1 className="text-[4.5vw] font-extrabold leading-none">SketchRush</h1>
-        <p className="text-[9vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
-        <p className="text-[1.6vw] break-all">{url}</p>
-        <p className="text-[1.8vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start the game.'}</p>
+    <div className="h-full w-full flex items-center justify-center gap-[3vw] px-[2vw]">
+      <div className="flex items-center gap-[2.5vw]">
+        <div className="bg-white p-[1vw] rounded-3xl shrink-0"><QRCodeSVG value={url} className="w-[15vw] h-[15vw]" /></div>
+        <div>
+          <h1 className="text-[4vw] font-extrabold leading-none">SketchRush</h1>
+          <p className="text-[7.5vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
+          <p className="text-[1.2vw] break-all">{url}</p>
+          <p className="text-[1.4vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start the game.'}</p>
+        </div>
+      </div>
+      <div className="w-[28vw] shrink-0 flex flex-col gap-[.5vw] rounded-2xl bg-black/40 border border-white/15 p-[.8vw]">
+        <span className="text-[1.1vw] font-extrabold text-emerald-300 text-center">🎨 Lobby Graffiti Wall</span>
+        <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
+          <DrawingCanvas fit />
+        </div>
       </div>
     </div>);
   else if (spyVote) stage = (
@@ -257,10 +269,10 @@ export default function TVView() {
   }
   else stage = (
     <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center bg-black/30 p-2">
-      <DrawingCanvas fit theme={s.theme} replay={s.phase === 'TURN_REVEAL'} />
+      <DrawingCanvas fit theme={s.theme} fog={Boolean(s.fogMode && s.phase === 'DRAWING')} replay={s.phase === 'TURN_REVEAL'} />
       {s.phase === 'DRAWING' && s.sabotage && (
         <div className="pop-in absolute top-4 left-1/2 -translate-x-1/2 z-20 rounded-full bg-amber-500 text-black font-extrabold px-5 py-1.5 text-[1.4vw] shadow-xl">
-          ⚡ {s.sabotage.by} triggered {s.sabotage.type === 'flip' ? '🙃 Flip Canvas!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : '🤏 Tiny Brush!'}
+          ⚡ {s.sabotage.by} triggered {s.sabotage.type === 'flip' ? '🙃 Flip Canvas!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : s.sabotage.type === 'gray' ? '🩶 Grayscale!' : '🤏 Tiny Brush!'}
         </div>
       )}
       {s.phase !== 'DRAWING' && (
@@ -303,7 +315,12 @@ export default function TVView() {
       <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.7vw] font-bold">
         <span className="flex items-center gap-[1vw]">
           {lobby || over ? 'SketchRush' : `Round ${s.round}/${s.rounds}  ·  Turn ${s.turn}/${s.turns}`}
-          {!lobby && !over && s.blitz && (
+          {!lobby && !over && s.suddenDeath && (
+            <span className="rounded-full bg-linear-to-r from-amber-400 to-red-600 px-[.8vw] py-[.15vw] text-[1.15vw] font-extrabold animate-pulse">
+              ⚡ SUDDEN DEATH
+            </span>
+          )}
+          {!lobby && !over && !s.suddenDeath && s.blitz && (
             <span className="rounded-full bg-linear-to-r from-orange-500 to-rose-600 px-[.8vw] py-[.15vw] text-[1.15vw] font-extrabold animate-pulse">
               🔥 2X BLITZ
             </span>
@@ -313,6 +330,10 @@ export default function TVView() {
         <span className="flex items-center gap-[1.5vw]">
           {total > 0 && <b className={`text-[2.8vw] tabular-nums ${urgent ? 'text-red-400' : 'text-orange-300'}`}>{secs}s</b>}
           <span>Room {s.code}</span>
+          <button type="button" onClick={toggleFull} aria-label="Toggle fullscreen"
+            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
+            ⛶
+          </button>
           <button type="button" onClick={toggleMusic} aria-label={musicOff ? 'Unmute music' : 'Mute music'}
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             {musicOff ? '🎵̸' : '🎵'}
@@ -357,6 +378,7 @@ export default function TVView() {
               {s.players.map(p => (
                 <div key={p.id} className={`pop-in relative flex flex-col items-center rounded-2xl bg-white/10 border border-white/10 py-[.7vw] px-[.3vw] ${p.online ? '' : 'opacity-40'}`}>
                   <Avatar id={p.avatar} className="w-[5vw] h-[5vw]" />
+                  {p.mood && <span className="absolute top-[.2vw] left-[.4vw] text-[1.5vw] leading-none">{p.mood}</span>}
                   {p.id === s.hostId && <CrownIcon className="absolute top-[.2vw] right-[.4vw] w-[1.8vw]" />}
                   <p className="text-[1.25vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
                 </div>))}
@@ -389,6 +411,7 @@ export default function TVView() {
                 {p.guessed && <span className="absolute top-[-0.3vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-emerald-500 text-white"><CheckIcon className="w-[1vw]" /></span>}
                 {p.streak >= 2 && <span className="absolute bottom-[-0.3vw] left-[-0.7vw] rounded-full bg-rose-500 px-[.35vw] text-[.85vw] font-extrabold leading-tight">🔥{p.streak}</span>}
                 {p.bet && !p.guessed && <span className="absolute -top-[.3vw] -left-[.7vw] text-[1.1vw] leading-none">🎯</span>}
+                {p.mood && !p.bet && <span className="absolute -top-[.4vw] -left-[.7vw] text-[1.2vw] leading-none">{p.mood}</span>}
               </div>
               <p className="text-[1.1vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
               <p className="text-[1.1vw] text-orange-300 font-extrabold leading-tight">{p.score}</p>

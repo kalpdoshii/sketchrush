@@ -129,8 +129,8 @@ function view(r, id) {
   return {
     code: r.code, phase: r.phase, hostId: r.hostId, drawerId: r.drawerId, coDrawerId: r.coDrawerId || null, rounds: r.rounds,
     round: r.round, turn: r.turn, turns: r.turns, timeLeft: Math.max(0, r.endsAt - Date.now()),
-    players: [...r.players.values()].map(({ id, name, avatar, score, online, streak, team, isBot }) =>
-      ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })),
+    players: [...r.players.values()].map(({ id, name, avatar, score, online, streak, team, isBot, mood }) =>
+      ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })),
     blanks: drawing ? [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('') : '',
     word: r.phase === 'TURN_REVEAL' || (drawing && mine) ? r.word : null,
     choices: r.phase === 'WORD_SELECTION' && id === r.drawerId ? r.choices : null,
@@ -140,6 +140,9 @@ function view(r, id) {
     coopMode: Boolean(r.coopMode),
     relayMode: Boolean(r.relayMode),
     spyMode: Boolean(r.spyMode),
+    inkMode: Boolean(r.inkMode),
+    fogMode: Boolean(r.fogMode),
+    suddenDeath: Boolean(r.suddenDeath),
     isSpy: Boolean(id && r.spyId === id),
     decoyWord: id && r.spyId === id && drawing ? r.decoyWord : null,
     spyResult: r.phase === 'TURN_REVEAL' ? r.spyResult : null,
@@ -156,6 +159,8 @@ function view(r, id) {
     voted: r.phase === 'ART_VOTE' && id ? Boolean(r.artVotes?.has(id)) : false,
     crowdWinner: r.phase === 'GAME_OVER' ? r.crowdWinner : null,
     bestTurn: r.phase === 'GAME_OVER' ? r.bestTurn : null,
+    matchGallery: r.phase === 'GAME_OVER' ? r.turnGallery : null,
+    rerollLeft: Boolean(id && !r.players.get(id)?.rerollUsed),
     awards
   };
 }
@@ -166,7 +171,7 @@ function sync(r) {
 const strokesOut = r => io.to(r.code).emit('draw:sync', r.strokes);
 function phase(r, name, next) {
   clearTimeout(r.timer); clearTimeout(r.hintTimer);
-  const dur = name === 'DRAWING' && isBlitz(r) ? 30000 : (TIME[name] || 0);
+  const dur = name === 'DRAWING' ? (r.suddenDeath ? 20000 : isBlitz(r) ? 30000 : TIME.DRAWING) : (TIME[name] || 0);
   r.phase = name; r.endsAt = Date.now() + dur;
   if (next) r.timer = setTimeout(next, dur);
 }
@@ -318,7 +323,22 @@ function checkAll(r) {
   if (d2) d2.score += 100 * mult;
   endDrawing(r);
 }
-function gameOver(r) { clearBotTimers(r); phase(r, 'GAME_OVER'); r.drawerId = null; r.coDrawerId = null; sync(r); }
+function gameOver(r) {
+  clearBotTimers(r);
+  const ranked = online(r).sort((a, b) => b.score - a.score);
+  if (!r.suddenDeathDone && ranked.length >= 2 && ranked[0].score > 0 && ranked[0].score === ranked[1].score) {
+    r.suddenDeathDone = true;
+    r.suddenDeath = true;
+    const tied = new Set([ranked[0].id, ranked[1].id]);
+    const drw = online(r).find(p => !p.isBot && !tied.has(p.id)) || online(r).find(p => !p.isBot) || ranked[0];
+    Object.assign(r, { drawerId: drw.id, coDrawerId: null, spyId: null, correct: [], drawerPoints: 0, strokes: [], hints: new Set(), theme: 'white', bets: new Set() });
+    const w = HARD[randomInt(HARD.length)];
+    strokesOut(r);
+    return startDrawing(r, w);
+  }
+  r.suddenDeath = false;
+  phase(r, 'GAME_OVER'); r.drawerId = null; r.coDrawerId = null; sync(r);
+}
 const addFeed = (r, item) => { r.feed = [...r.feed, { key: randomUUID(), ...item }].slice(-14); };
 
 io.on('connection', socket => {
@@ -385,7 +405,7 @@ io.on('connection', socket => {
     r.players.set(b.id, b);
     sync(r);
   });
-  on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode }) => {
+  on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode }) => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
@@ -395,10 +415,12 @@ io.on('connection', socket => {
     r.coopMode = Boolean(coopMode);
     r.relayMode = Boolean(relayMode);
     r.spyMode = Boolean(spyMode);
+    r.inkMode = Boolean(inkMode);
+    r.fogMode = Boolean(fogMode);
     let ti = 0;
-    for (const q of r.players.values()) { q.streak = 0; q.team = r.teamMode ? (ti++ % 2 === 0 ? 'orange' : 'blue') : null; }
+    for (const q of r.players.values()) { q.streak = 0; q.rerollUsed = false; q.team = r.teamMode ? (ti++ % 2 === 0 ? 'orange' : 'blue') : null; }
     r.stats = { fastest: null, close: new Map(), fav: new Map() };
-    r.round = 0; r.feed = []; r.bestTurn = null; r.turnGallery = []; r.crowdWinner = null;
+    r.round = 0; r.feed = []; r.bestTurn = null; r.turnGallery = []; r.crowdWinner = null; r.strokes = []; r.suddenDeath = false; r.suddenDeathDone = false; strokesOut(r);
     if (r.relayMode && online(r).filter(q => !q.isBot).length >= 2) return startRelay(r);
     newRound(r); nextTurn(r);
   });
@@ -429,7 +451,7 @@ io.on('connection', socket => {
   on('game:again', () => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'GAME_OVER') return;
-    for (const q of r.players.values()) { q.score = 0; q.streak = 0; q.team = null; if (!q.online) r.players.delete(q.id); }
+    for (const q of r.players.values()) { q.score = 0; q.streak = 0; q.rerollUsed = false; q.team = null; if (!q.online) r.players.delete(q.id); }
     r.used.clear();
     clearTimeout(r.sabotageTimer);
     Object.assign(r, { correct: [], strokes: [], feed: [], bestTurn: null, turnGallery: [], crowdWinner: null, sabotage: null, stats: null });
@@ -449,7 +471,31 @@ io.on('connection', socket => {
     const [r, p] = ctx();
     if (p && r.phase === 'WORD_SELECTION' && p.id === r.drawerId && r.choices.includes(word)) startDrawing(r, word);
   });
-  const drawer = () => { const [r, p] = ctx(); return p && r.phase === 'DRAWING' && (p.id === r.drawerId || p.id === r.coDrawerId) ? r : null; };
+  on('word:reroll', () => {
+    const [r, p] = ctx();
+    if (!p || r.phase !== 'WORD_SELECTION' || p.id !== r.drawerId || p.rerollUsed) return;
+    p.rerollUsed = true;
+    const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+    let pool = tier.filter(w => !r.used.has(w) && !r.choices.includes(w));
+    if (pool.length < 3) pool = tier.filter(w => !r.choices.includes(w));
+    r.choices = [0, 1, 2].map(() => pool.splice(randomInt(pool.length), 1)[0]);
+    sync(r);
+  });
+  on('turn:skip', () => {
+    const [r, p] = ctx();
+    if (p && r.phase === 'DRAWING' && (p.id === r.drawerId || p.id === r.coDrawerId)) reveal(r);
+  });
+  const MOODS = new Set(['', '😎', '🤯', '😴', '🔥']);
+  on('mood:set', ({ mood }) => {
+    const [r, p] = ctx();
+    if (p && MOODS.has(mood)) { p.mood = mood; sync(r); }
+  });
+  const drawer = () => {
+    const [r, p] = ctx();
+    if (!p) return null;
+    if (r.phase === 'WAITING') return r;
+    return r.phase === 'DRAWING' && (p.id === r.drawerId || p.id === r.coDrawerId) ? r : null;
+  };
   const points = a => (Array.isArray(a) ? a.slice(0, 100) : [])
     .filter(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite))
     .map(q => q.map(v => Math.min(1, Math.max(0, v))));
@@ -512,7 +558,7 @@ io.on('connection', socket => {
   on('sabotage', ({ type }) => {
     const [r, p] = ctx();
     if (!r?.chaos || r.phase !== 'DRAWING' || !p || p.id === r.drawerId || p.score < 50 || r.sabotage) return;
-    if (!['flip', 'blind', 'tiny'].includes(type)) return;
+    if (!['flip', 'blind', 'tiny', 'gray'].includes(type)) return;
     p.score -= 50;
     r.sabotage = { type, by: p.name, endsAt: Date.now() + 5500 };
     clearTimeout(r.sabotageTimer);

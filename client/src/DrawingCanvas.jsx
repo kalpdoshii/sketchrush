@@ -150,7 +150,51 @@ export function downloadDrawingPng(strokes, word, drawer, theme = 'white') {
   a.click();
 }
 
-export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', stamp = null, localRef = null, flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
+export function downloadCollagePng(gallery, ranked = []) {
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H + 84;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#170b16'; c.fillRect(0, 0, canvas.width, canvas.height);
+  const cw = W / 2 - 18, ch = H / 2 - 18;
+  gallery.slice(0, 4).forEach((g, idx) => {
+    const ox = (idx % 2) * (W / 2) + 12, oy = Math.floor(idx / 2) * (H / 2) + 12;
+    const themeObj = THEMES[g.theme] || THEMES.white;
+    c.save();
+    c.beginPath(); c.rect(ox, oy, cw, ch); c.clip();
+    c.fillStyle = themeObj.bg; c.fillRect(ox, oy, cw, ch);
+    c.translate(ox, oy); c.scale(cw / W, ch / H);
+    c.lineCap = c.lineJoin = 'round';
+    for (const s of g.strokes || []) drawStroke(c, s, Infinity, themeObj);
+    c.restore();
+    c.fillStyle = 'rgba(0,0,0,0.65)'; c.fillRect(ox, oy + ch - 38, cw, 38);
+    c.fillStyle = '#fdba74'; c.font = 'bold 20px system-ui, sans-serif';
+    c.fillText(`"${g.word}" — ${g.drawer}`, ox + 12, oy + ch - 12);
+  });
+  const top = ranked.slice(0, 3).map((p, i) => `#${i + 1} ${p.name} (${p.score})`).join('   •   ');
+  c.fillStyle = '#fff7ed'; c.font = 'bold 26px system-ui, sans-serif'; c.textAlign = 'center';
+  c.fillText(`SketchRush Match Collage   |   ${top}`, W / 2, H + 52);
+  const a = document.createElement('a');
+  a.download = 'sketchrush-collage.png';
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+export function computeInkUsed(list) {
+  let used = 0;
+  for (const s of list) {
+    if (s.type === 'fill') used += 0.35;
+    else if (s.type === 'stamp') used += 0.2;
+    else if (s.points?.length > 1) {
+      for (let i = 1; i < s.points.length; i++) {
+        const dx = s.points[i][0] - s.points[i - 1][0], dy = s.points[i][1] - s.points[i - 1][1];
+        used += Math.hypot(dx, dy);
+      }
+    }
+  }
+  return used;
+}
+
+export default function DrawingCanvas({ brush, theme = 'white', fillMode = false, mirror = false, shape = 'free', stamp = null, localRef = null, maxInk = null, onInkChange = null, fog = false, flip = false, blind = false, replay = false, strokes: customStrokes = null, className = '', fit = false }) {
   const ref = useRef(), active = useRef(null);
   const themeObj = THEMES[theme] || THEMES.white;
 
@@ -204,12 +248,23 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
       c.lineCap = c.lineJoin = 'round';
       const list = localRef ? localRef.current : getStrokes();
       for (const s of list) drawStroke(c, s, Infinity, themeObj);
+      if (fog) {
+        const last = list.at(-1);
+        const pt = last?.points?.at(-1) || (last?.x != null ? [last.x, last.y] : [0.5, 0.5]);
+        const lx = pt[0] * W, ly = pt[1] * H;
+        const grad = c.createRadialGradient(lx, ly, 85, lx, ly, 220);
+        grad.addColorStop(0, 'rgba(12, 6, 16, 0)');
+        grad.addColorStop(1, 'rgba(12, 6, 16, 0.94)');
+        c.fillStyle = grad;
+        c.fillRect(0, 0, W, H);
+      }
+      if (onInkChange && maxInk) onInkChange(Math.max(0, 1 - computeInkUsed(list) / maxInk));
     };
     const queue = () => { frame ||= requestAnimationFrame(paint); };
     paint();
     const off = subscribe(queue);
     return () => { off(); cancelAnimationFrame(frame); };
-  }, [replay, customStrokes, themeObj.bg, themeObj.glow]);
+  }, [replay, customStrokes, themeObj.bg, themeObj.glow, fog, maxInk]);
 
   const point = e => {
     const b = ref.current.getBoundingClientRect();
@@ -221,6 +276,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
 
   const down = e => {
     if (!brush || active.current) return;
+    if (maxInk && !localRef && computeInkUsed(getStrokes()) >= maxInk) return;
     const [x, y] = point(e);
     const pushLocal = item => {
       if (localRef) {
@@ -254,6 +310,7 @@ export default function DrawingCanvas({ brush, theme = 'white', fillMode = false
 
   const move = e => {
     if (active.current?.pointer !== e.pointerId) return;
+    if (maxInk && !localRef && computeInkUsed(getStrokes()) >= maxInk) { active.current = null; return; }
     const replaceEnd = active.current.shape !== 'free';
     const pt = point(e);
     if (localRef) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import DrawingCanvas, { THEMES, downloadDrawingPng } from './DrawingCanvas.jsx';
+import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 
@@ -7,6 +7,7 @@ const COLORS = ['#111111', '#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6'
 const SIZES = [0.008, 0.02, 0.045];
 const REACTIONS = ['😂', '🔥', '👏', '🤯', '❤️', '🎨'];
 const STAMPS = ['👀', '⭐', '💥', '❤️', '👑'];
+const MOODS = ['', '😎', '🤯', '😴', '🔥'];
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
 const tool = on => `h-10 rounded-2xl border bg-white/10 grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
@@ -33,7 +34,16 @@ export default function MobileController({ initialCode }) {
   const [coopMode, setCoopMode] = useState(false);
   const [relayMode, setRelayMode] = useState(false);
   const [spyMode, setSpyMode] = useState(false);
+  const [inkMode, setInkMode] = useState(false);
+  const [fogMode, setFogMode] = useState(false);
+  const [graffiti, setGraffiti] = useState(false);
+  const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
+  const [stats, setStats] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('sketchrush_stats')) || { games: 0, wins: 0, best: 0 }; }
+    catch { return { games: 0, wins: 0, best: 0 }; }
+  });
+  const savedEnd = useRef(false);
   const [customOnly, setCustomOnly] = useState(false);
   const [customWord, setCustomWord] = useState('');
   const [customMsg, setCustomMsg] = useState('');
@@ -49,7 +59,29 @@ export default function MobileController({ initialCode }) {
         if (r.error) { sessionStorage.removeItem('player'); setState(null); setError(r.error); }
       });
   }, []);
-  useEffect(() => { setMine([]); setToast(null); setText(''); }, [turnKey]);
+  useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); }, [turnKey]);
+  const prevHaptic = useRef({ phase: null, sab: null, sec10: false });
+  useEffect(() => {
+    if (!s) return;
+    const isDrw = s.drawerId === s.you || s.coDrawerId === s.you;
+    if (s.phase !== prevHaptic.current.phase && s.phase === 'WORD_SELECTION' && isDrw) navigator.vibrate?.([40, 40, 40]);
+    if (s.sabotage?.type && s.sabotage.type !== prevHaptic.current.sab && isDrw) navigator.vibrate?.([80, 30, 80]);
+    if (s.phase === 'DRAWING' && secs === 10 && !prevHaptic.current.sec10) navigator.vibrate?.(35);
+    prevHaptic.current = { phase: s.phase, sab: s.sabotage?.type || null, sec10: s.phase === 'DRAWING' && secs === 10 };
+  }, [s, secs]);
+  useEffect(() => {
+    if (s?.phase !== 'GAME_OVER') { savedEnd.current = false; return; }
+    if (savedEnd.current) return;
+    savedEnd.current = true;
+    const meNow = s.players.find(p => p.id === s.you);
+    if (!meNow) return;
+    const myRank = [...s.players].sort((a, b) => b.score - a.score).findIndex(p => p.id === s.you) + 1;
+    setStats(prev => {
+      const next = { games: prev.games + 1, wins: prev.wins + (myRank === 1 ? 1 : 0), best: Math.max(prev.best, meNow.score) };
+      try { localStorage.setItem('sketchrush_stats', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, [s]);
   // Grey out characters already taken in this room.
   useEffect(() => {
     if (code.length !== 4) return setTaken([]);
@@ -84,6 +116,11 @@ export default function MobileController({ initialCode }) {
   if (!s) return (
     <form onSubmit={join} className="h-dvh overflow-y-auto flex flex-col justify-center gap-3 p-5">
       <h1 className="text-5xl font-extrabold">SketchRush</h1>
+      {stats.games > 0 && (
+        <p className="text-xs font-bold text-orange-200/80 bg-white/10 border border-white/15 rounded-full px-3 py-1 self-start">
+          🏆 {stats.wins} Wins · 🎮 {stats.games} Games · ⭐ Best {stats.best}
+        </p>
+      )}
       <input className="field uppercase" aria-label="Room code" placeholder="Room code" maxLength={4} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
       <input className="field" aria-label="Your name" placeholder="Your name" maxLength={14} value={name} onChange={e => setName(e.target.value)} />
       <p className="text-white/70 -mb-1">Choose your character</p>
@@ -152,6 +189,19 @@ export default function MobileController({ initialCode }) {
       <p>Rounds</p>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
         <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-2xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n}</button>))}</div>
+      <div className="flex gap-1 justify-center flex-wrap">
+        {[
+          ['🎯 Classic', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); }],
+          ['🔥 Party Chaos', () => { setChaos(true); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(true); setInkMode(false); setFogMode(false); }],
+          ['👥 Team Co-Op', () => { setChaos(false); setTeamMode(true); setCoopMode(true); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); }],
+          ['🎭 Relay', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(true); setSpyMode(false); setInkMode(false); setFogMode(false); }],
+        ].map(([label, fn]) => (
+          <button key={label} type="button" onClick={fn}
+            className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-orange-200 active:scale-95">
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" onClick={() => setChaos(c => !c)}
           className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
@@ -170,14 +220,38 @@ export default function MobileController({ initialCode }) {
           🎭 Relay: {relayMode ? 'ON' : 'OFF'}
         </button>
         <button type="button" onClick={() => setSpyMode(s => !s)}
-          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          🕵️ Undercover Spy Mode: {spyMode ? 'ON' : 'OFF'}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🕵️ Spy: {spyMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setInkMode(v => !v)}
+          className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${inkMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🖋️ Ink Limit: {inkMode ? 'ON' : 'OFF'}
+        </button>
+        <button type="button" onClick={() => setFogMode(v => !v)}
+          className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+          🌫️ Spotlight Fog-of-War: {fogMode ? 'ON' : 'OFF'}
         </button>
       </div>
       {s.customCount >= 3 && (
         <button type="button" onClick={() => setCustomOnly(v => !v)}
           className={`w-full rounded-2xl border py-1.5 px-3 text-xs font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
           📝 Words: {customOnly ? 'Custom Only' : 'Mixed (Built-in + Custom)'}
+        </button>
+      )}
+      {graffiti ? (
+        <div className="space-y-1.5">
+          <DrawingCanvas className="w-full max-w-[30dvh] mx-auto" brush={{ color, size: SIZES[1] }} />
+          <div className="flex justify-center gap-1.5">
+            {COLORS.slice(0, 6).map(c => (
+              <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
+                className={`w-6 h-6 rounded-full border ${color === c ? GLOW : 'border-white/30'}`} />))}
+            <button type="button" onClick={() => socket.emit('draw:clear')} className="px-2 rounded-lg bg-white/10 text-xs font-bold">Clear</button>
+            <button type="button" onClick={() => setGraffiti(false)} className="px-2 rounded-lg bg-white/10 text-xs font-bold">Done</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-emerald-200">
+          🎨 Doodle on TV Lobby Wall
         </button>
       )}
       {secretWordBox}
@@ -187,13 +261,31 @@ export default function MobileController({ initialCode }) {
           className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
           🤖 +Bot
         </button>
-        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode }); }}>Start Game</button>
+        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode }); }}>Start Game</button>
       </div>
       <p className="text-xs opacity-75">{count} of 10 players joined</p>
     </div>
   ) : (
-    <div className="m-auto w-full text-center space-y-4">
-      {wait('You’re in!', 'Waiting for the host to start.')}
+    <div className="m-auto w-full text-center space-y-3">
+      {graffiti ? (
+        <div className="space-y-2">
+          <p className="text-sm font-bold text-emerald-200">🎨 TV Lobby Graffiti Wall</p>
+          <DrawingCanvas className="w-full max-w-[36dvh] mx-auto" brush={{ color, size: SIZES[1] }} />
+          <div className="flex justify-center gap-1.5">
+            {COLORS.slice(0, 6).map(c => (
+              <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
+                className={`w-7 h-7 rounded-full border ${color === c ? GLOW : 'border-white/30'}`} />))}
+            <button type="button" onClick={() => setGraffiti(false)} className="px-3 rounded-xl bg-white/15 text-xs font-bold">Back</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {wait('You’re in!', 'Waiting for the host to start.')}
+          <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-sm font-bold text-emerald-200">
+            🎨 Doodle on TV Lobby Wall
+          </button>
+        </>
+      )}
       {secretWordBox}
       {inviteBtn}
     </div>
@@ -257,6 +349,12 @@ export default function MobileController({ initialCode }) {
           🎨 Save Drawing of the Match
         </button>
       )}
+      {s.matchGallery?.length >= 2 && (
+        <button type="button" onClick={() => downloadCollagePng(s.matchGallery, [...s.players].sort((a, b) => b.score - a.score))}
+          className="rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-base font-bold">
+          📸 Save 2x2 Match Collage
+        </button>
+      )}
       {host && <button className="btn" onClick={() => socket.emit('game:again')}>Play Again</button>}
     </div>);
   else if (s.phase === 'TURN_REVEAL') body = (
@@ -291,6 +389,12 @@ export default function MobileController({ initialCode }) {
     <div className="m-auto w-full space-y-3">
       <h2 className="text-2xl font-bold text-center">Pick a word to draw</h2>
       {s.choices?.map(w => <button key={w} className="btn w-full text-2xl" onClick={() => socket.emit('word:choose', { word: w })}>{w}</button>)}
+      {s.rerollLeft && (
+        <button type="button" onClick={() => socket.emit('word:reroll')}
+          className="w-full rounded-2xl border border-white/20 bg-white/10 py-2 text-sm font-bold text-orange-200">
+          🔄 Reroll Words (1 free)
+        </button>
+      )}
     </div>
   ) : (
     <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
@@ -311,8 +415,11 @@ export default function MobileController({ initialCode }) {
   );
   else if (drawing) {
     const activeTheme = s.theme || 'white';
-    const palette = [...(activeTheme === 'white' ? COLORS : ['#ffffff', ...COLORS.slice(1)]), 'rainbow'];
-    const activeColor = activeTheme !== 'white' && color === '#111111' ? '#ffffff' : color;
+    const isGray = s.sabotage?.type === 'gray';
+    const palette = isGray ? ['#111111', '#333333', '#555555', '#777777', '#999999', '#bbbbbb', '#dddddd', '#eeeeee']
+      : [...(activeTheme === 'white' ? COLORS : ['#ffffff', ...COLORS.slice(1)]), 'rainbow'];
+    const activeColor = isGray ? (palette.includes(color) ? color : '#555555')
+      : (activeTheme !== 'white' && color === '#111111' ? '#ffffff' : color);
     const eraserColor = (THEMES[activeTheme] || THEMES.white).bg;
     body = (
     <div className="flex-1 min-h-0 flex flex-col justify-center gap-1.5">
@@ -324,14 +431,28 @@ export default function MobileController({ initialCode }) {
               className={`px-2 py-0.5 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
               {ic}
             </button>))}
+          <button type="button" onClick={() => socket.emit('turn:skip')}
+            className="px-2 py-0.5 rounded-lg text-xs font-bold border border-rose-400/40 bg-rose-500/20 text-rose-200">
+            🏳️
+          </button>
         </div>
       </div>
       {s.sabotage && (
         <p className="text-center text-xs font-extrabold uppercase tracking-wider text-amber-300 bg-amber-500/20 border border-amber-400/40 rounded-full py-1 px-3 mx-auto">
-          ⚡ {s.sabotage.by} hit you with {s.sabotage.type === 'flip' ? '🙃 Flip!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : '🤏 Tiny Brush!'}
+          ⚡ {s.sabotage.by} hit you with {s.sabotage.type === 'flip' ? '🙃 Flip!' : s.sabotage.type === 'blind' ? '🕶️ Blind Ink!' : s.sabotage.type === 'gray' ? '🩶 Grayscale!' : '🤏 Tiny Brush!'}
         </p>
       )}
-      <DrawingCanvas className="w-full max-w-[38dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape} stamp={stamp}
+      {s.inkMode && (
+        <div className="flex items-center gap-2 text-xs font-bold">
+          <span>🖋️ Ink</span>
+          <div className="flex-1 h-2 rounded-full bg-white/15 overflow-hidden">
+            <div className={`h-full transition-all ${inkLeft < 0.2 ? 'bg-red-500' : 'bg-emerald-400'}`} style={{ width: `${Math.round(inkLeft * 100)}%` }} />
+          </div>
+          <span className="tabular-nums w-9 text-right">{Math.round(inkLeft * 100)}%</span>
+        </div>
+      )}
+      <DrawingCanvas className="w-full max-w-[36dvh] mx-auto" theme={activeTheme} fillMode={fillMode} mirror={mirror} shape={shape} stamp={stamp}
+        maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
         flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
         brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
       <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
@@ -385,10 +506,10 @@ export default function MobileController({ initialCode }) {
         {toast && <span className={`px-4 py-1.5 rounded-full text-xl font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
       </div>
       {s.chaos && !s.sabotage && (me?.score ?? 0) >= 50 && (
-        <div className="flex gap-1.5 justify-center">
-          {[['flip', '🙃 Flip'], ['blind', '🕶️ Blind'], ['tiny', '🤏 Tiny']].map(([type, label]) => (
+        <div className="flex gap-1.5 justify-center flex-wrap">
+          {[['flip', '🙃 Flip'], ['blind', '🕶️ Blind'], ['tiny', '🤏 Tiny'], ['gray', '🩶 Gray']].map(([type, label]) => (
             <button key={type} type="button" onClick={() => socket.emit('sabotage', { type })}
-              className="rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-extrabold text-amber-200 active:scale-95 transition">
+              className="rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-1 text-xs font-extrabold text-amber-200 active:scale-95 transition">
               {label} (50)
             </button>))}
         </div>
@@ -418,7 +539,11 @@ export default function MobileController({ initialCode }) {
     <main className="h-dvh overflow-hidden flex flex-col p-3 gap-2 select-none">
       <header className="glass flex items-center justify-between px-3 py-1.5 font-bold">
         <span className="flex items-center gap-2 min-w-0">
-          <Avatar id={me?.avatar} className="w-9 h-9" />
+          <button type="button" onClick={() => socket.emit('mood:set', { mood: MOODS[(MOODS.indexOf(me?.mood || '') + 1) % MOODS.length] })}
+            className="relative shrink-0" aria-label="Cycle mood badge">
+            <Avatar id={me?.avatar} className="w-9 h-9" />
+            {me?.mood && <span className="absolute -bottom-1 -right-1 text-sm leading-none">{me.mood}</span>}
+          </button>
           <span className="truncate">{me?.name}</span>
           {s.teamMode && me?.team && (
             <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${me.team === 'orange' ? 'bg-orange-500/30 text-orange-200' : 'bg-sky-500/30 text-sky-200'}`}>
