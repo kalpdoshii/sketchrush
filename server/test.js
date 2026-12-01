@@ -29,14 +29,29 @@ const waitPhase = (s, phase) => new Promise(res => {
 const tv = await connect();
 const p1 = await connect();
 const p2 = await connect();
+const quick1 = await connect();
+const quick2 = await connect();
 
 try {
+  const q1 = await emit(quick1, 'quick:join', { name: 'Quick One' });
+  const q2 = await emit(quick2, 'quick:join', { name: 'Quick Two' });
+  assert.equal(q2.code, q1.code, 'Quick Play puts players in the same public room');
+  assert.ok(q1.playerId && q2.playerId, 'Quick Play joins both players');
+
   const { code } = await emit(tv, 'tv:open', {});
   assert.ok(code && code.length === 4, 'Room code generated');
 
   const j1 = await emit(p1, 'player:join', { code, name: 'Alice', avatar: 0 });
   const j2 = await emit(p2, 'player:join', { code, name: 'Bob', avatar: 1 });
   assert.ok(j1.playerId && j2.playerId, 'Both players joined');
+
+  let latestState;
+  p1.on('state:sync', st => { latestState = st; });
+  await emit(p1, 'player:ready', { ready: true });
+  p1.emit('game:start', { rounds: 1 });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(latestState.phase, 'WAITING', 'Host cannot start while another player is not ready');
+  await emit(p2, 'player:ready', { ready: true });
 
   const wordSel = waitPhase(p1, 'WORD_SELECTION');
   p1.emit('game:start', { rounds: 1 });
@@ -55,6 +70,12 @@ try {
   await drawingWait;
 
   drawer.emit('draw:start', { id: 's1', color: '#111111', size: 0.02, pts: [[0.1, 0.1], [0.5, 0.5]] });
+  const undoSync = new Promise(resolve => drawer.once('draw:sync', resolve));
+  drawer.emit('draw:undo');
+  assert.equal((await undoSync).length, 0, 'Undo removes the latest stroke');
+  const redoSync = new Promise(resolve => drawer.once('draw:sync', resolve));
+  drawer.emit('draw:redo');
+  assert.equal((await redoSync).length, 1, 'Redo restores the last undone stroke');
   const revealWait = waitPhase(tv, 'TURN_REVEAL');
   const gRes = await emit(guesser, 'guess', { text: choices[0] });
   assert.equal(gRes.correct, true, 'Exact guess accepted');
@@ -64,6 +85,6 @@ try {
 
   console.log('Smoke test passed: room', code, 'word', choices[0]);
 } finally {
-  tv.close(); p1.close(); p2.close();
+  tv.close(); p1.close(); p2.close(); quick1.close(); quick2.close();
   srv.kill();
 }

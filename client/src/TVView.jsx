@@ -102,7 +102,7 @@ export default function TVView() {
           <h1 className="text-[4vw] font-extrabold leading-none">SketchRush</h1>
           <p className="text-[7.5vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
           <p className="text-[1.2vw] break-all">{url}</p>
-          <p className="text-[1.4vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start the game.'}</p>
+          <p className="text-[1.4vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start when everyone is ready.'}</p>
         </div>
       </div>
       <div className="w-[28vw] shrink-0 flex flex-col gap-[.5vw] rounded-2xl bg-black/40 border border-white/15 p-[.8vw]">
@@ -310,12 +310,13 @@ export default function TVView() {
               <div className={`mt-[1vw] grid gap-x-[3vw] gap-y-[.5vw] ${s.correct.length > 4 ? 'grid-cols-2' : ''}`}>
                 {s.correct.map((c, i) => (
                   <div key={c.id} className="flex items-center gap-[.8vw] text-[1.9vw]">
-                    <span className="w-[2.4vw] opacity-70">#{i + 1}</span>
+                    <span className={`w-[2.4vw] text-[1.1vw] font-extrabold ${i === 0 ? 'text-amber-300' : 'opacity-70'}`}>{i === 0 ? '⚡' : `#${i + 1}`}</span>
                     <Avatar id={byId[c.id]?.avatar} className="w-[3vw] h-[3vw]" />
                     <b className="truncate max-w-[12vw]">{c.name}</b>
                     <span className="ml-auto pl-[1vw] text-emerald-300 font-extrabold">+{c.points}</span>
                   </div>))}
               </div>
+              {s.correct[0] && <p className="mt-[.5vw] text-[1.3vw] font-extrabold text-amber-200">⚡ Fastest guesser: {s.correct[0].name}</p>}
               {!s.correct.length && <p className="text-[2.2vw]">Nobody guessed it.</p>}
               {s.spyResult && (
                 <p className={`mt-[.6vw] text-[1.8vw] font-extrabold ${s.spyResult.caught ? 'text-emerald-300' : 'text-rose-300'}`}>
@@ -411,7 +412,7 @@ export default function TVView() {
         </div>
         {lobby && (
           <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col">
-            <h2 className="text-[1.8vw] font-extrabold mb-[.8vw]">Players Joined ({s.players.length}/10)</h2>
+            <h2 className="text-[1.8vw] font-extrabold mb-[.8vw]">Players Joined ({s.players.length}/{s.maxPlayers})</h2>
             {!s.players.length && <p className="text-[1.5vw] opacity-60">Scan the QR code to join.</p>}
             <div className="grid grid-cols-3 gap-[.7vw] content-start">
               {s.players.map(p => (
@@ -420,7 +421,15 @@ export default function TVView() {
                   {p.mood && <span className="absolute top-[.2vw] left-[.4vw] text-[1.5vw] leading-none">{p.mood}</span>}
                   {p.id === s.hostId && <CrownIcon className="absolute top-[.2vw] right-[.4vw] w-[1.8vw]" />}
                   <p className="text-[1.25vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
+                  <span className={`text-[.9vw] font-extrabold ${!p.online ? 'text-white/40' : p.ready || p.isBot ? 'text-emerald-300' : 'text-amber-200'}`}>
+                    {!p.online ? 'Offline' : p.ready || p.isBot ? '✓ Ready' : '⌛ Waiting'}
+                  </span>
                   {p.wins > 0 && <span className="text-[.9vw] font-extrabold text-amber-300">🏆 {p.wins}</span>}
+                </div>))}
+              {Array.from({ length: Math.max(0, s.maxPlayers - s.players.length) }, (_, i) => (
+                <div key={`open-${i}`} className="animate-pulse flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 py-[.7vw] px-[.3vw] text-[.9vw] text-white/35">
+                  <span className="grid h-[5vw] w-[5vw] place-items-center rounded-full bg-white/5 text-[2vw]">+</span>
+                  <span className="mt-[.3vw]">Open seat</span>
                 </div>))}
             </div>
           </aside>)}
@@ -430,7 +439,7 @@ export default function TVView() {
             {s.feed.map(f => f.ok ? (
               <div key={f.key} className="pop-in shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-emerald-500 text-white font-bold rounded-full pl-[.4vw] pr-[1.2vw] py-[.3vw]">
                 <span className="grid place-items-center shrink-0 w-[2.2vw] h-[2.2vw] rounded-full bg-white/25"><CheckIcon className="w-[1.3vw]" /></span>
-                <span className="truncate">{f.name} guessed the word!</span>
+                <span className="truncate">{f.fastest ? '⚡ ' : '🎉 '}{f.name} guessed it! +{f.points}</span>
               </div>
             ) : (
               <div key={f.key} className="shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-black/40 border border-white/10 rounded-full pl-[.3vw] pr-[1.2vw] py-[.3vw]">

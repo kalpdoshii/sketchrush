@@ -21,6 +21,10 @@ const isBlitz = r => r.rounds > 1 && r.round === r.rounds;
 const BOT_NAMES = ['SketchBot', 'DoodleBot', 'PixelBot'];
 const BOT_QUIPS = ['Is it a potato?', 'Looks like a UFO!', 'Hmm... pizza?', 'Definitely a cat!', 'Wait... a rocket?', 'Abstract art!!'];
 function clearBotTimers(r) { for (const t of r.botTimers || []) clearTimeout(t); r.botTimers = []; }
+function createRoom(code, isPublic = false) {
+  return { code, isPublic, players: new Map(), phase: 'WAITING', rounds: 2, round: 0, turn: 0, turns: 0, idle: 0,
+    queue: [], correct: [], strokes: [], redoStrokes: [], feed: [], hints: new Set(), used: new Set(), customWords: [], word: '', endsAt: 0 };
+}
 function botStroke(r, color, pts, size = 0.018, delay = 0) {
   const t = setTimeout(() => {
     if (r.phase !== 'DRAWING') return;
@@ -125,9 +129,12 @@ function view(r, id) {
   }
   return {
     code: r.code, phase: r.phase, hostId: r.hostId, drawerId: r.drawerId, coDrawerId: r.coDrawerId || null, rounds: r.rounds,
+    maxPlayers: r.isPublic ? 8 : 10,
     round: r.round, turn: r.turn, turns: r.turns, timeLeft: Math.max(0, r.endsAt - Date.now()),
-    players: [...r.players.values()].map(({ id, name, avatar, score, online, streak, team, isBot, mood, matchWins }) =>
-      ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', wins: matchWins || 0, bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })),
+    players: [...r.players.values()].map(
+      ({ id, name, avatar, score, online, streak, team, isBot, mood, matchWins, ready }) =>
+        ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', wins: matchWins || 0, ready: Boolean(ready), bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })
+    ),
     blanks: drawing ? (r.noBlanksMode ? '???' : [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('')) : '',
     word: r.phase === 'TURN_REVEAL' || (drawing && mine) ? r.word : null,
     choices: r.phase === 'WORD_SELECTION' && id === r.drawerId ? r.choices : null,
@@ -237,7 +244,7 @@ function nextTurn(r) {
     const others = online(r).filter(p => p.id !== id && !p.isBot);
     if (others.length >= 2) coDrawerId = others[randomInt(others.length)].id;
   }
-  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
+  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], redoStrokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
   const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
   const customPool = (r.customWords || []).filter(w => !r.used.has(w));
   if (r.customOnly && (r.customWords?.length || 0) >= 3) {
@@ -340,7 +347,7 @@ function gameOver(r) {
     r.suddenDeath = true;
     const tied = new Set([ranked[0].id, ranked[1].id]);
     const drw = online(r).find(p => !p.isBot && !tied.has(p.id)) || online(r).find(p => !p.isBot) || ranked[0];
-    Object.assign(r, { drawerId: drw.id, coDrawerId: null, spyId: null, correct: [], drawerPoints: 0, strokes: [], hints: new Set(), theme: 'white', bets: new Set() });
+    Object.assign(r, { drawerId: drw.id, coDrawerId: null, spyId: null, correct: [], drawerPoints: 0, strokes: [], redoStrokes: [], hints: new Set(), theme: 'white', bets: new Set() });
     const w = HARD[randomInt(HARD.length)];
     strokesOut(r);
     return startDrawing(r, w);
@@ -368,8 +375,7 @@ io.on('connection', socket => {
     if (!r) {
       do code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[randomInt(24)]).join('');
       while (rooms.has(code));
-      r = { code, players: new Map(), phase: 'WAITING', rounds: 2, round: 0, turn: 0, turns: 0, idle: 0,
-        queue: [], correct: [], strokes: [], feed: [], hints: new Set(), used: new Set(), customWords: [], word: '', endsAt: 0 };
+      r = createRoom(code);
       rooms.set(code, r);
     }
     socket.data = { code }; socket.join([code, code + ':tv']);
@@ -384,7 +390,7 @@ io.on('connection', socket => {
     name = String(name || '').trim().slice(0, 14);
     if (!r) return ack({ error: 'Room not found. Check the code on the TV.' });
     if (!name) return ack({ error: 'Enter your name.' });
-    if (r.players.size >= 10 || r.phase !== 'WAITING') {
+    if (r.players.size >= (r.isPublic ? 8 : 10) || r.phase !== 'WAITING') {
       r.spectators ||= new Map();
       const sp = { id: randomUUID(), name, avatar: Number.isInteger(avatar) ? avatar : 0, isSpectator: true };
       r.spectators.set(sp.id, sp);
@@ -396,8 +402,34 @@ io.on('connection', socket => {
     if (Number.isInteger(avatar) && avatar >= 0 && avatar < AVATAR_COUNT) {
       if (used.has(avatar)) return ack({ error: 'That character was just taken. Pick another.' });
     } else avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i));
-    const p = { id: randomUUID(), name, avatar, score: 0 };
+    const p = { id: randomUUID(), name, avatar, score: 0, ready: false };
     r.players.set(p.id, p); ack({ playerId: p.id }); attach(r, p);
+  });
+  on('quick:join', ({ name }, ack) => {
+    name = String(name || '').trim().slice(0, 14);
+    if (!name) return ack({ error: 'Enter your name.' });
+    let r = [...rooms.values()].find(room => room.isPublic && room.phase === 'WAITING'
+      && room.players.size < 8 && online(room).length < 8);
+    if (!r) {
+      let code;
+      do code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[randomInt(24)]).join('');
+      while (rooms.has(code));
+      r = createRoom(code, true);
+      rooms.set(code, r);
+    }
+    const used = new Set([...r.players.values()].map(q => q.avatar));
+    const avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i));
+    const p = { id: randomUUID(), name, avatar, score: 0, ready: false };
+    r.players.set(p.id, p);
+    attach(r, p);
+    ack({ code: r.code, playerId: p.id });
+  });
+  on('player:ready', ({ ready }, ack) => {
+    const [r, p] = ctx();
+    if (!p || !r.players.has(p.id) || r.phase !== 'WAITING' || p.isBot) return ack({ error: 'Cannot change ready status now.' });
+    p.ready = Boolean(ready);
+    ack({ ok: true });
+    sync(r);
   });
   on('player:rejoin', ({ code, playerId }, ack) => {
     const r = rooms.get(code), p = r?.players.get(playerId);
@@ -417,7 +449,7 @@ io.on('connection', socket => {
   });
   on('bot:add', () => {
     const [r, p] = ctx();
-    if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || r.players.size >= 10) return;
+    if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || r.players.size >= (r.isPublic ? 8 : 10)) return;
     const bots = [...r.players.values()].filter(q => q.isBot).length;
     const used = new Set([...r.players.values()].map(q => q.avatar));
     const av = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i)) ?? 0;
@@ -427,7 +459,8 @@ io.on('connection', socket => {
   });
   on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }) => {
     const [r, p] = ctx();
-    if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2) return;
+    if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2
+      || online(r).some(player => !player.isBot && !player.ready)) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
     r.chaos = Boolean(chaos);
     r.customOnly = Boolean(customOnly);
@@ -476,7 +509,7 @@ io.on('connection', socket => {
     for (const q of r.players.values()) { q.score = 0; q.streak = 0; q.rerollUsed = false; q.team = null; if (!q.online) r.players.delete(q.id); }
     r.used.clear();
     clearTimeout(r.sabotageTimer);
-    Object.assign(r, { correct: [], strokes: [], feed: [], bestTurn: null, turnGallery: [], crowdWinner: null, sabotage: null, stats: null });
+    Object.assign(r, { correct: [], strokes: [], redoStrokes: [], feed: [], bestTurn: null, turnGallery: [], crowdWinner: null, sabotage: null, stats: null });
     phase(r, 'WAITING'); strokesOut(r); sync(r);
   });
   on('art:vote', ({ artId }) => {
@@ -528,7 +561,7 @@ io.on('connection', socket => {
     const sh = ['free', 'line', 'circle', 'box'].includes(shape) ? shape : 'free';
     const bt = ['pen', 'spray', 'marker'].includes(brushType) ? brushType : 'pen';
     const s = { id: String(id), color, size: Math.min(0.08, Math.max(0.002, +size || 0.01)), mirror: Boolean(mirror), shape: sh, brushType: bt, points: points(pts) };
-    r.strokes.push(s); socket.to(r.code).emit('draw:start', s);
+    r.strokes.push(s); r.redoStrokes = []; socket.to(r.code).emit('draw:start', s);
   });
   on('draw:move', ({ id, pts, replaceEnd }) => {
     const r = drawer(), s = r?.strokes.find(st => st.id === id); if (!s || s.points.length > 3000) return;
@@ -544,14 +577,14 @@ io.on('connection', socket => {
     const r = drawer();
     if (!r || r.strokes.length >= 1000 || !STAMPS.has(emoji) || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const st = { id: String(id), type: 'stamp', emoji, size: Math.min(0.08, Math.max(0.005, +size || 0.02)), mirror: Boolean(mirror), x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
-    r.strokes.push(st); socket.to(r.code).emit('draw:stamp', st);
+    r.strokes.push(st); r.redoStrokes = []; socket.to(r.code).emit('draw:stamp', st);
   });
   on('draw:fill', ({ id, color, x, y }) => {
     const r = drawer();
     if (!r || r.strokes.length >= 1000 || !/^#[0-9a-f]{6}$/i.test(color)) return;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const f = { id: String(id), type: 'fill', color, x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
-    r.strokes.push(f); socket.to(r.code).emit('draw:fill', f);
+    r.strokes.push(f); r.redoStrokes = []; socket.to(r.code).emit('draw:fill', f);
   });
   on('draw:theme', ({ theme }) => {
     const r = drawer();
@@ -566,8 +599,15 @@ io.on('connection', socket => {
     r.drawerHintUsed = true;
     sync(r);
   });
-  on('draw:undo', () => { const r = drawer(); if (r) { r.strokes.pop(); strokesOut(r); } });
-  on('draw:clear', () => { const r = drawer(); if (r) { r.strokes = []; strokesOut(r); } });
+  on('draw:undo', () => { const r = drawer(); if (r?.strokes.length) { r.redoStrokes ||= []; r.redoStrokes.push(r.strokes.pop()); strokesOut(r); } });
+  on('draw:redo', () => { const r = drawer(); if (r?.redoStrokes?.length) { r.strokes.push(r.redoStrokes.pop()); strokesOut(r); } });
+  on('draw:clear', () => { const r = drawer(); if (r) { r.strokes = []; r.redoStrokes = []; strokesOut(r); } });
+  on('turn:continue', () => {
+    const [r, p] = ctx();
+    if (!p || r.phase !== 'TURN_REVEAL') return;
+    clearTimeout(r.timer);
+    nextTurn(r);
+  });
   const REACTIONS = new Set(['😂', '🔥', '👏', '🤯', '❤️', '🎨']);
   on('react', ({ emoji }) => {
     const [r, p] = ctx();
@@ -650,7 +690,7 @@ io.on('connection', socket => {
       if (lightning) io.to(r.code + ':tv').emit('lightning', { id: randomUUID(), name: p.name });
       if (r.stats && (!r.stats.fastest || elapsed < r.stats.fastest.ms)) r.stats.fastest = { name: p.name, ms: elapsed };
       const d = r.players.get(r.drawerId); if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; }
-      addFeed(r, { ok: true, name: p.name, avatar: p.avatar, streak: p.streak });
+      addFeed(r, { ok: true, name: p.name, avatar: p.avatar, streak: p.streak, points: pts, fastest: r.correct.length === 1 });
       ack({ correct: true, streak: p.streak }); sync(r); checkAll(r);
     } else if (gs.includes(ws) || lev(gs, ws) <= (ws.length <= 4 ? 1 : 2)) {
       if (r.stats) r.stats.close.set(p.id, (r.stats.close.get(p.id) || 0) + 1);

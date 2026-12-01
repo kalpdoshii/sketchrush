@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
-import Avatar, { AVATAR_COUNT, CheckIcon } from './Avatar.jsx';
+import Avatar, { AVATAR_COUNT, CheckIcon, CrownIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 import { playThemeSwitch } from './sound.js';
 
@@ -47,6 +47,7 @@ export default function MobileController({ initialCode }) {
   const [graffiti, setGraffiti] = useState(false);
   const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [stats, setStats] = useState(() => {
     try { return JSON.parse(localStorage.getItem('sketchrush_stats')) || { games: 0, wins: 0, best: 0 }; }
     catch { return { games: 0, wins: 0, best: 0 }; }
@@ -150,8 +151,30 @@ export default function MobileController({ initialCode }) {
   const host = s.hostId === s.you, drawing = s.drawerId === s.you || s.coDrawerId === s.you;
   const drawer = s.players.find(p => p.id === s.drawerId);
   const count = s.players.filter(p => p.online).length;
+  const allReady = s.players.filter(p => p.online && !p.isBot).every(p => p.ready);
   const rank = [...s.players].sort((a, b) => b.score - a.score).findIndex(p => p.id === s.you) + 1;
   const myHit = s.correct.find(c => c.id === s.you);
+  const lobbyRoster = (
+    <section className="rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-extrabold">Players <span className="text-orange-200">{count}/{s.maxPlayers}</span></h3>
+        <span className="text-xs text-white/60">{count < 2 ? 'Waiting for players…' : `${s.players.filter(p => p.online && (p.ready || p.isBot)).length} ready`}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {s.players.map(p => (
+          <div key={p.id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 ${p.online ? 'border-white/10 bg-white/5' : 'border-white/5 bg-black/20 opacity-50'}`}>
+            <Avatar id={p.avatar} className="h-9 w-9" />
+            <span className="min-w-0 flex-1 truncate text-sm font-bold">{p.name}</span>
+            {p.id === s.hostId && <CrownIcon className="h-4 w-4 shrink-0" />}
+            <span className={`shrink-0 text-[11px] font-extrabold ${!p.online ? 'text-white/40' : p.ready || p.isBot ? 'text-emerald-300' : 'text-amber-200'}`}>
+              {!p.online ? 'Offline' : p.ready || p.isBot ? 'Ready' : 'Waiting'}
+            </span>
+          </div>
+        ))}
+        {count < s.maxPlayers && <div className="col-span-2 animate-pulse py-1 text-center text-xs text-white/40">✨ Waiting for more players to join</div>}
+      </div>
+    </section>
+  );
   const wait = (title, sub) => (
     <div className="m-auto text-center flex flex-col items-center gap-3">
       <Avatar id={me?.avatar} className="w-24 h-24" />
@@ -166,17 +189,32 @@ export default function MobileController({ initialCode }) {
       else { setCustomWord(''); setCustomMsg('Added!'); setTimeout(() => setCustomMsg(''), 1500); }
     });
   };
-  const copyInvite = () => {
-    navigator.clipboard?.writeText(`${window.location.origin}/play/${s.code}`).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+  const copyInvite = async () => {
+    const url = `${window.location.origin}/play/${s.code}`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Join my SketchRush room', text: `Play SketchRush with me! Room ${s.code}`, url });
+      else await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch (e) {
+      if (e.name !== 'AbortError') setError('Could not share the invite. Copy the room code instead.');
+    }
   };
   const inviteBtn = (
     <button type="button" onClick={copyInvite}
       className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-orange-200">
-      {copied ? '✅ Invite Link Copied!' : '🔗 Copy Invite Link'}
+      {copied ? '✅ Invite Shared!' : '🔗 Share Invite'}
     </button>
   );
+  const copyRoomCode = async () => {
+    try {
+      await navigator.clipboard.writeText(s.code);
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 1600);
+    } catch {
+      setError('Could not copy the room code. You can share the invite link instead.');
+    }
+  };
   const secretWordBox = (
     <form onSubmit={submitCustom} className="w-full space-y-1.5 pt-1">
       <div className="flex gap-2">
@@ -220,6 +258,16 @@ export default function MobileController({ initialCode }) {
     <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-2">
       <Avatar id={me?.avatar} className="w-14 h-14 mx-auto" />
       <h2 className="text-2xl font-bold">You’re the host</h2>
+      {lobbyRoster}
+      <div className="flex gap-2">
+        <button type="button" onClick={copyRoomCode} className="glass flex-1 py-2 text-sm font-extrabold">
+          {codeCopied ? '✅ Copied!' : `📋 Copy code ${s.code}`}
+        </button>
+        <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
+          className={`rounded-2xl border px-3 py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-amber-300/40 bg-amber-500/15 text-amber-100'}`}>
+          {me?.ready ? '✓ Ready' : '⌛ Not Ready'}
+        </button>
+      </div>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
         <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>))}</div>
       <div className="flex gap-1 justify-center flex-wrap">
@@ -312,13 +360,13 @@ export default function MobileController({ initialCode }) {
         </p>
       )}
       <div className="flex gap-2">
-        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= 10}
+        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
           className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
           🤖 +Bot
         </button>
-        <button className="btn flex-1 text-xl" disabled={count < 2} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }); }}>Start Game</button>
+        <button className="btn flex-1 text-xl" disabled={count < 2 || !allReady} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }); }}>Start Game</button>
       </div>
-      <p className="text-xs opacity-75">{count} of 10 players joined</p>
+      <p className="text-xs opacity-75">{allReady ? 'Everyone is ready!' : 'Waiting for every player to be ready.'}</p>
     </div>
   ) : (
     <div className="m-auto w-full text-center space-y-3">
@@ -336,6 +384,11 @@ export default function MobileController({ initialCode }) {
       ) : (
         <>
           {wait('You’re in!', 'Waiting for the host to start.')}
+          {lobbyRoster}
+          <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
+            className={`w-full rounded-2xl border py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-amber-300/40 bg-amber-500/15 text-amber-100'}`}>
+            {me?.ready ? '✓ Ready — tap to change' : '⌛ Mark me Ready'}
+          </button>
           <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-sm font-bold text-emerald-200">
             🎨 Doodle on TV Lobby Wall
           </button>
@@ -415,6 +468,7 @@ export default function MobileController({ initialCode }) {
   else if (s.phase === 'TURN_REVEAL') body = (
     <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
       {wait(s.word, drawing ? `You earned +${s.drawerPoints} as the drawer` : myHit ? `You earned +${myHit.points}` : 'No points this turn')}
+      {s.correct[0] && <p className="text-amber-200 font-extrabold">⚡ Fastest guess: {s.correct[0].name} (+{s.correct[0].points})</p>}
       <div className="flex gap-2 justify-center flex-wrap">
         {REACTIONS.map(em => (
           <button key={em} type="button" onClick={() => socket.emit('react', { emoji: em })}
@@ -422,6 +476,9 @@ export default function MobileController({ initialCode }) {
             {em}
           </button>))}
       </div>
+      <button type="button" onClick={() => socket.emit('turn:continue')} className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-bold">
+        Skip reveal →
+      </button>
     </div>);
   else if (s.phase === 'SPY_VOTE') body = (
     <div className="m-auto w-full space-y-3 text-center">
@@ -515,6 +572,12 @@ export default function MobileController({ initialCode }) {
         maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
         flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
         brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
+      <label className="flex items-center gap-2 px-1 text-xs font-bold text-white/80">
+        <span>Brush size</span>
+        <input aria-label="Brush size" className="flex-1 accent-orange-400" type="range" min="0.004" max="0.08" step="0.002"
+          value={size} onChange={e => setSize(Number(e.target.value))} />
+        <span className="w-10 text-right tabular-nums">{Math.round(size * 1200)}px</span>
+      </label>
       <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
         <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); setEyedropper(false); }}
           style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
@@ -534,17 +597,16 @@ export default function MobileController({ initialCode }) {
           <button key={sh} type="button" onClick={() => { setShape(sh); setFillMode(false); setEraser(false); setStamp(null); }} className={tool(!fillMode && !eraser && !stamp && shape === sh)}>
             {ic}
           </button>))}
-        {SIZES.map((z, i) => (
-          <button key={z} aria-label={['Small', 'Medium', 'Large'][i] + ' brush'} aria-pressed={!fillMode && !stamp && size === z}
-            onClick={() => { setSize(z); setFillMode(false); setStamp(null); }} className={tool(!fillMode && !stamp && size === z)}>
-            <span className="rounded-full bg-white" style={{ width: 6 + i * 7, height: 6 + i * 7 }} /></button>))}
         <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); setStamp(null); }}>Fill</button>
         <button className={tool(mirror)} onClick={() => setMirror(m => !m)}>🪞</button>
         <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); setShape('free'); setStamp(null); }}>Eraser</button>
         <button className={tool(false)} disabled={s.hintUsed} onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
-        <div className="grid grid-cols-2 gap-1">
-          <button className={tool(false)} onClick={() => socket.emit('draw:undo')}>↩</button>
-          <button className={tool(false)} onClick={() => socket.emit('draw:clear')}>🗑</button>
+        <div className="grid grid-cols-3 gap-1">
+          <button aria-label="Undo last stroke" className={tool(false)} onClick={() => socket.emit('draw:undo')}>↩ Undo</button>
+          <button aria-label="Redo stroke" className={tool(false)} onClick={() => socket.emit('draw:redo')}>↪ Redo</button>
+          <button aria-label="Clear canvas" className={tool(false)} onClick={() => {
+            if (window.confirm('Clear the whole drawing?')) socket.emit('draw:clear');
+          }}>🗑 Clear</button>
         </div>
       </div>
     </div>);
@@ -560,6 +622,13 @@ export default function MobileController({ initialCode }) {
         )}
         <p className="font-mono text-3xl whitespace-pre-wrap tracking-[.25em]">{s.blanks}</p>
       </div>
+      {s.correct.length > 0 && (
+        <div role="status" className="pop-in rounded-2xl border border-emerald-300/30 bg-emerald-500/15 px-3 py-2 text-sm font-extrabold text-emerald-100">
+          {s.correct.length === 1
+            ? `⚡ ${s.correct[0].name} got the first guess! +${s.correct[0].points}`
+            : `🔥 ${s.correct.length} players guessed correctly!`}
+        </div>
+      )}
       <ul aria-label="Your guesses" className="flex-1 min-h-0 overflow-y-auto flex flex-col-reverse gap-1.5 items-center">
         {!mine.length && <li className="text-white/50 my-auto">Your guesses show up here.</li>}
         {[...mine].reverse().map((g, i) => (
