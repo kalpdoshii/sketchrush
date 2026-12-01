@@ -97,4 +97,74 @@ export const HARD = [
   'Chalkboard', 'Whiteboard', 'Globe', 'Abacus', 'Calculator', 'Protractor', 'Set Square', 'Fountain Pen', 'Ink Bottle', 'Wax Seal',
 ];
 
+export const WORD_CATEGORIES = {
+  Animals: [
+    'Fish', 'Cat', 'Dog', 'Bird', 'Duck', 'Frog', 'Snake', 'Pig', 'Cow', 'Sheep', 'Horse', 'Goat',
+    'Chick', 'Hen', 'Mouse', 'Rat', 'Bat', 'Owl', 'Crow', 'Swan', 'Bee', 'Ant', 'Spider', 'Butterfly',
+    'Worm', 'Snail', 'Whale', 'Shark', 'Crab', 'Seal', 'Elephant', 'Giraffe', 'Zebra', 'Kangaroo',
+    'Penguin', 'Flamingo', 'Octopus', 'Lobster', 'Turtle', 'Dolphin', 'Monkey', 'Lion', 'Tiger', 'Bear',
+    'Panda', 'Rabbit', 'Fox', 'Wolf', 'Deer', 'Camel', 'Gorilla', 'Cheetah', 'Leopard', 'Hippo',
+    'Rhino', 'Crocodile', 'Koala', 'Sloth', 'Otter', 'Beaver', 'Parrot', 'Eagle', 'Pigeon', 'Woodpecker',
+    'Pelican', 'Ostrich', 'Rooster', 'Turkey', 'Goldfish', 'Stingray', 'Mosquito', 'Dragonfly', 'Ladybug',
+    'Grasshopper', 'Caterpillar', 'Beetle', 'Scorpion', 'Jellyfish', 'Starfish', 'Seahorse', 'Chameleon',
+    'Hedgehog', 'Porcupine', 'Platypus', 'Armadillo', 'Peacock'
+  ],
+  Food: [
+    'Apple', 'Banana', 'Grapes', 'Orange', 'Mango', 'Cherry', 'Watermelon', 'Lemon', 'Strawberry', 'Carrot',
+    'Pear', 'Peach', 'Plum', 'Kiwi', 'Melon', 'Corn', 'Peas', 'Onion', 'Potato', 'Tomato', 'Pizza', 'Burger',
+    'Cake', 'Cookie', 'Donut', 'Ice Cream', 'Bread', 'Egg', 'Cheese', 'Lollipop', 'Pie', 'Muffin', 'Toast',
+    'Butter', 'Honey', 'Jam', 'Candy', 'Gum', 'Milk', 'Juice', 'Samosa', 'Chai', 'Jalebi', 'Dosa', 'Idli',
+    'Ladoo', 'Pani Puri', 'Gulab Jamun', 'Biryani', 'Paratha', 'Chutney', 'Pickle', 'Kulfi', 'Falooda',
+    'Taco', 'Sushi', 'Noodles', 'Popcorn', 'French Fries', 'Pancake', 'Waffle', 'Croissant', 'Pretzel',
+    'Bagel', 'Sandwich', 'Salad', 'Soup', 'Steak', 'Bacon', 'Sausage', 'Shrimp', 'Avocado', 'Pineapple',
+    'Coconut', 'Broccoli', 'Eggplant', 'Pepper', 'Garlic', 'Ginger', 'Pumpkin', 'Radish', 'Cupcake',
+    'Brownie', 'Pudding', 'Milkshake', 'Smoothie', 'Lemonade', 'Coffee', 'Espresso'
+  ],
+  Technology: [
+    'Screen', 'Phone', 'Radio', 'Watch', 'Camera', 'Laptop', 'Television', 'Mobile Phone', 'Headphones',
+    'Microphone', 'Speaker', 'Keyboard', 'Printer', 'Router', 'Tablet', 'Webcam', 'Joystick', 'Remote',
+    'Charger', 'Flashlight', 'Megaphone', 'Compass', 'Radar', 'Antenna', 'Microchip', 'Circuit Board',
+    '3D Printer', 'VR Headset', 'Drone', 'Robotic Arm', 'Laser Beam', 'Magnet', 'Projector', 'Walkie Talkie',
+    'Metal Detector', 'Solar Panel', 'Wind Turbine', 'Power Plant', 'Radio Tower', 'Satellite', 'Telescope',
+    'Microscope', 'Calculator', 'Battery', 'Bulb', 'Plug', 'Wire', 'Switch'
+  ],
+  'Indian Culture': [
+    'Auto Rickshaw', 'Samosa', 'Chai', 'Diya', 'Rangoli', 'Jalebi', 'Dosa', 'Idli', 'Ladoo', 'Pani Puri',
+    'Cricket Bat', 'Taj Mahal', 'Turban', 'Tabla', 'Sitar', 'Bangles', 'Lotus', 'Peacock', 'Bullock Cart',
+    'Gulab Jamun', 'Biryani', 'Paratha', 'Chutney', 'Pickle', 'Kulfi', 'Falooda', 'Tandoor', 'Namaste', 'Mehendi'
+  ],
+  Cricket: ['Cricket Bat', 'Ball', 'Whistle', 'Stopwatch', 'Scoreboard', 'Stadium', 'Trophy', 'Medal', 'Helmet', 'Glove'],
+  Nature: [
+    'Sun', 'Moon', 'Star', 'Cloud', 'Rain', 'Rainbow', 'Snow', 'Wind', 'Lightning', 'Fire', 'Tree', 'Flower',
+    'Leaf', 'Grass', 'Rose', 'Tulip', 'Bush', 'Branch', 'Root', 'Seed', 'Rock', 'Stone', 'Sand', 'Mud',
+    'Hill', 'Cave', 'Lake', 'River', 'Sea', 'Wave', 'Cactus', 'Palm Tree', 'Mushroom', 'Volcano', 'Mountain',
+    'Waterfall', 'Island', 'Snowman', 'Igloo', 'Acorn', 'Pinecone', 'Dandelion', 'Sunflower', 'Coral Reef',
+    'Seaweed', 'Glacier', 'Iceberg', 'Canyon', 'Oasis', 'Geyser', 'Tornado', 'Hurricane', 'Tsunami'
+  ],
+  Sports: [
+    'Cricket Bat', 'Trophy', 'Medal', 'Whistle', 'Stopwatch', 'Scoreboard', 'Goalpost', 'Tennis Racket',
+    'Baseball Bat', 'Golf Club', 'Bowling Pin', 'Skateboard', 'Roller Skates', 'Surfboard', 'Snowboard',
+    'Skiing', 'Ice Skating', 'Trampoline', 'Treadmill', 'Dumbbell', 'Punching Bag', 'Gymnastics', 'Hurdles',
+    'Relay Race', 'Pole Vault', 'High Jump', 'Long Jump', 'Sumo Wrestling', 'Karate', 'Boxing Ring', 'Tug of War'
+  ],
+  Countries: [
+    'India', 'Canada', 'Brazil', 'Japan', 'France', 'Italy', 'Mexico', 'China', 'Nepal', 'Australia', 'Egypt',
+    'Kenya', 'Spain', 'Germany', 'Greece', 'Thailand', 'Indonesia', 'Iceland', 'Norway', 'Sweden', 'Argentina',
+    'Pakistan', 'Bangladesh', 'Sri Lanka', 'South Africa', 'New Zealand', 'Turkey', 'Peru', 'Ireland', 'Jamaica'
+  ],
+  Movies: [
+    'Movie Theater', 'Camera', 'Popcorn', 'Projector', 'Screen', 'Ticket', 'Director', 'Clapperboard', 'Actor',
+    'Script', 'Spotlight', 'Stage Curtain', 'Microphone', 'Trophy', 'Costume', 'Soundtrack'
+  ],
+  Games: [
+    'Dice', 'Card', 'Ball', 'Kite', 'Book', 'Puzzle', 'Lego Brick', 'Chessboard', 'Dartboard', 'Bowling Alley',
+    'Pool Table', 'Arcade Machine', 'Pinball', 'Claw Machine', 'Slot Machine', 'Yo-Yo', 'Spinning Top',
+    'Teddy Bear', 'Dollhouse', 'Hopscotch', 'Hide and Seek', 'Musical Chairs', 'Pillow Fight', 'Water Balloon'
+  ],
+  Memes: [
+    'Dancing Banana', 'Funny Cat', 'Confused Face', 'Surprised Face', 'Thumbs Up', 'Facepalm', 'Laughing',
+    'Epic Fail', 'Viral Video', 'Selfie', 'Reaction Image', 'Silly Dog'
+  ]
+};
+
 export default { EASY, MEDIUM, HARD };

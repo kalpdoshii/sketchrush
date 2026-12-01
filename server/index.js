@@ -2,7 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { randomUUID, randomInt } from 'crypto';
-import WORDS, { EASY, MEDIUM, HARD } from './words.js';
+import WORDS, { EASY, MEDIUM, HARD, WORD_CATEGORIES } from './words.js';
 
 const app = express();
 const http = createServer(app);
@@ -69,18 +69,23 @@ function runBotGuesses(r) {
       if (randomInt(100) < 45) {
         const pts = RANK[Math.min(r.correct.length, 4)] * (isBlitz(r) ? 2 : 1);
         b.score += pts; r.correct.push({ id: b.id, name: b.name, points: pts });
-        addFeed(r, { ok: true, name: b.name, avatar: b.avatar });
+        if (r.stats) {
+          r.stats.correctGuesses.set(b.id, (r.stats.correctGuesses.get(b.id) || 0) + 1);
+          r.stats.attempts.set(b.id, (r.stats.attempts.get(b.id) || 0) + 1);
+        }
+        recordPoints(r, b.id, 'guesses', pts);
+        addFeed(r, { ok: true, name: b.name, avatar: b.avatar, points: pts });
         sync(r); checkAll(r);
       } else {
         addFeed(r, { name: b.name, avatar: b.avatar, text: BOT_QUIPS[randomInt(BOT_QUIPS.length)] });
         sync(r);
       }
-    }, 24000 + randomInt(16000));
+    }, r.speedMode ? 7000 + randomInt(9000) : isBlitz(r) ? 14000 + randomInt(10000) : 24000 + randomInt(16000));
     r.botTimers.push(t1, t2);
   }
 }
 const RANK = [500, 400, 320, 250, 200];
-const AVATAR_COUNT = 12; // avatar ids are 0..11, drawn client-side in Avatar.jsx
+const AVATAR_COUNT = 24;
 const norm = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const online = r => [...r.players.values()].filter(p => p.online);
 const guessed = (r, id) => r.correct.some(c => c.id === id);
@@ -108,10 +113,33 @@ function view(r, id) {
       const pl = best && r.players.get(best.pid);
       return pl ? { name: pl.name, count: best.count } : null;
     };
+    let mostAccurate = null, mostWrong = null, biggestComeback = null;
+    for (const [pid, attempts] of r.stats.attempts || []) {
+      if (!attempts) continue;
+      const correct = r.stats.correctGuesses.get(pid) || 0;
+      const accuracy = correct / attempts;
+      const player = r.players.get(pid);
+      if (player && !player.isBot && (!mostAccurate || accuracy > mostAccurate.accuracy))
+        mostAccurate = { name: player.name, accuracy: Math.round(accuracy * 100), correct, attempts };
+    }
+    for (const [pid, count] of r.stats.wrong || []) {
+      const player = r.players.get(pid);
+      if (player && !player.isBot && count > 0 && (!mostWrong || count > mostWrong.count))
+        mostWrong = { name: player.name, count };
+    }
+    for (const [pid, score] of r.stats.midpointScores || []) {
+      const player = r.players.get(pid);
+      const gain = (player?.score || 0) - score;
+      if (player && !player.isBot && gain > 0 && (!biggestComeback || gain > biggestComeback.points))
+        biggestComeback = { name: player.name, points: gain };
+    }
     awards = {
       fastest: r.stats.fastest ? { name: r.stats.fastest.name, secs: (r.stats.fastest.ms / 1000).toFixed(1) } : null,
       fav: topOf(r.stats.fav),
       close: topOf(r.stats.close),
+      mostAccurate,
+      mostWrong,
+      biggestComeback,
     };
   }
   let relayPrompt = null, relayArt = null, relayDone = false;
@@ -130,6 +158,8 @@ function view(r, id) {
   return {
     code: r.code, phase: r.phase, hostId: r.hostId, drawerId: r.drawerId, coDrawerId: r.coDrawerId || null, rounds: r.rounds,
     maxPlayers: r.isPublic ? 8 : 10,
+    categories: r.categories || [],
+    wallArtist: r.phase === 'WAITING' ? r.strokes.at(-1)?.by || null : null,
     round: r.round, turn: r.turn, turns: r.turns, timeLeft: Math.max(0, r.endsAt - Date.now()),
     players: [...r.players.values()].map(
       ({ id, name, avatar, score, online, streak, team, isBot, mood, matchWins, ready }) =>
@@ -137,6 +167,7 @@ function view(r, id) {
     ),
     blanks: drawing ? (r.noBlanksMode ? '???' : [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('')) : '',
     word: r.phase === 'TURN_REVEAL' || (drawing && mine) ? r.word : null,
+    hints: drawing ? [...(r.hints || [])].map(index => ({ position: index + 1, letter: r.word[index] })) : [],
     choices: r.phase === 'WORD_SELECTION' && id === r.drawerId ? r.choices : null,
     correct: r.correct, drawerPoints: r.drawerPoints, feed: r.feed, you: id,
     chaos: Boolean(r.chaos),
@@ -161,15 +192,20 @@ function view(r, id) {
     relayPrompt, relayArt, relayDone,
     relayChains: r.phase === 'RELAY_REVEAL' ? r.relayChains : null,
     blitz: isBlitz(r),
+    speedMode: Boolean(r.speedMode),
     theme: r.theme || 'white',
     hintUsed: Boolean(r.drawerHintUsed),
     customCount: r.customWords?.length || 0,
+    customWords: r.phase === 'WAITING' ? [...(r.customWords || [])] : [],
     sabotage: drawing && r.sabotage && r.sabotage.endsAt > Date.now() ? r.sabotage : null,
     gallery: r.phase === 'ART_VOTE' ? r.turnGallery : null,
     voted: r.phase === 'ART_VOTE' && id ? Boolean(r.artVotes?.has(id)) : false,
     crowdWinner: r.phase === 'GAME_OVER' ? r.crowdWinner : null,
     bestTurn: r.phase === 'GAME_OVER' ? r.bestTurn : null,
     matchGallery: r.phase === 'GAME_OVER' ? r.turnGallery : null,
+    scoreBreakdown: r.phase === 'GAME_OVER' && r.stats?.pointBreakdown
+      ? Object.fromEntries([...r.stats.pointBreakdown].map(([pid, points]) => [pid, points]))
+      : null,
     rerollLeft: Boolean(id && !r.players.get(id)?.rerollUsed),
     awards
   };
@@ -182,18 +218,35 @@ function sync(r) {
 const strokesOut = r => io.to(r.code).emit('draw:sync', r.strokes);
 function phase(r, name, next) {
   clearTimeout(r.timer); clearTimeout(r.hintTimer);
-  const dur = name === 'DRAWING' ? (r.suddenDeath ? 20000 : isBlitz(r) ? 30000 : TIME.DRAWING) : (TIME[name] || 0);
+  const dur = name === 'DRAWING'
+    ? (r.suddenDeath ? 20000 : r.speedMode ? 25000 : isBlitz(r) ? 30000 : TIME.DRAWING)
+    : (TIME[name] || 0);
   r.phase = name; r.endsAt = Date.now() + dur;
   if (next) r.timer = setTimeout(next, dur);
 }
-function newRound(r) { r.round++; r.queue = online(r).map(p => p.id); r.turns = r.queue.length; r.turn = 0; }
+function newRound(r) {
+  if (r.stats && !r.stats.midpointScores && r.round === Math.ceil(r.rounds / 2))
+    r.stats.midpointScores = new Map([...r.players.values()].map(p => [p.id, p.score]));
+  r.round++;
+  r.queue = online(r).map(p => p.id);
+  r.turns = r.queue.length;
+  r.turn = 0;
+}
+function wordPool(r, fallback) {
+  const selected = (r.categories || []).flatMap(category => WORD_CATEGORIES[category] || []);
+  return selected.length ? [...new Set(selected)] : fallback;
+}
+function recordPoints(r, playerId, key, amount) {
+  const points = r.stats?.pointBreakdown?.get(playerId);
+  if (points && amount !== 0) points[key] += amount;
+}
 function finishArtVote(r) {
   if (r.phase !== 'ART_VOTE') return;
   let winner = null;
   for (const g of r.turnGallery || []) if (g.votes > 0 && (!winner || g.votes > winner.votes)) winner = g;
   if (winner) {
     const d = r.players.get(winner.drawerId);
-    if (d) d.score += 150;
+    if (d) { d.score += 150; recordPoints(r, d.id, 'bonuses', 150); }
     r.crowdWinner = { word: winner.word, drawer: winner.drawer, votes: winner.votes };
   }
   gameOver(r);
@@ -246,16 +299,17 @@ function nextTurn(r) {
   }
   Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], redoStrokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
   const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+  const availableWords = wordPool(r, tier);
   const customPool = (r.customWords || []).filter(w => !r.used.has(w));
   if (r.customOnly && (r.customWords?.length || 0) >= 3) {
     let pool = customPool;
     if (pool.length < 3) { for (const w of r.customWords) r.used.delete(w); pool = [...r.customWords]; }
     r.choices = [0, 1, 2].map(() => pool.splice(randomInt(pool.length), 1)[0]);
   } else {
-    let pool = tier.filter(w => !r.used.has(w));
-    if (pool.length < 3) { for (const w of tier) r.used.delete(w); pool = [...tier]; }
+    let pool = availableWords.filter(w => !r.used.has(w));
+    if (pool.length < 3) { for (const w of availableWords) r.used.delete(w); pool = [...availableWords]; }
     const picks = [];
-    if (customPool.length) picks.push(customPool[randomInt(customPool.length)]);
+    if (customPool.length && !r.categories?.length) picks.push(customPool[randomInt(customPool.length)]);
     while (picks.length < 3) {
       const w = pool.splice(randomInt(pool.length), 1)[0];
       if (!picks.includes(w)) picks.push(w);
@@ -283,7 +337,7 @@ function startDrawing(r, word) {
   r.hintTimer = setTimeout(() => {
     const idx = [...word].map((c, i) => c === ' ' ? -1 : i).filter(i => i >= 0);
     r.hints.add(idx[randomInt(idx.length)]); sync(r);
-  }, isBlitz(r) ? 15000 : 30000);
+  }, r.speedMode ? 12000 : isBlitz(r) ? 15000 : 30000);
   if (r.players.get(r.drawerId)?.isBot) runBotDraw(r);
   runBotGuesses(r);
   sync(r);
@@ -297,8 +351,8 @@ function finishSpyVote(r) {
   const caught = topId === r.spyId;
   const spy = r.players.get(r.spyId);
   if (caught) {
-    for (const p of r.players.values()) if (p.online && p.id !== r.spyId) p.score += 100;
-  } else if (spy) spy.score += 150;
+    for (const p of r.players.values()) if (p.online && p.id !== r.spyId) { p.score += 100; recordPoints(r, p.id, 'bonuses', 100); }
+  } else if (spy) { spy.score += 150; recordPoints(r, spy.id, 'bonuses', 150); }
   r.spyResult = { spyName: spy?.name || '?', caught };
   reveal(r);
 }
@@ -318,7 +372,11 @@ function reveal(r) {
   for (const p of r.players.values()) {
     if (p.id !== r.drawerId && p.id !== r.coDrawerId && !guessed(r, p.id)) {
       p.streak = 0;
-      if (r.allIns?.has(p.id)) p.score = Math.floor(p.score / 2);
+      if (r.allIns?.has(p.id)) {
+        const reducedScore = Math.floor(p.score / 2);
+        recordPoints(r, p.id, 'bonuses', reducedScore - p.score);
+        p.score = reducedScore;
+      }
     }
   }
   if (r.strokes.length) {
@@ -335,8 +393,8 @@ function checkAll(r) {
   if (r.phase !== 'DRAWING' || !g.length || !g.every(p => guessed(r, p.id))) return;
   const d = r.players.get(r.drawerId), d2 = r.coDrawerId && r.players.get(r.coDrawerId);
   const mult = isBlitz(r) ? 2 : 1;
-  if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; }
-  if (d2) d2.score += 100 * mult;
+  if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; recordPoints(r, d.id, 'drawer', 100 * mult); }
+  if (d2) { d2.score += 100 * mult; recordPoints(r, d2.id, 'drawer', 100 * mult); }
   endDrawing(r);
 }
 function gameOver(r) {
@@ -385,12 +443,12 @@ io.on('connection', socket => {
     const r = rooms.get(String(code).toUpperCase());
     ack(r ? { taken: [...r.players.values()].map(q => q.avatar) } : { error: 'Room not found' });
   });
-  on('player:join', ({ code, name, avatar }, ack) => {
+  on('player:join', ({ code, name, avatar, spectate }, ack) => {
     const r = rooms.get(String(code).toUpperCase());
     name = String(name || '').trim().slice(0, 14);
     if (!r) return ack({ error: 'Room not found. Check the code on the TV.' });
     if (!name) return ack({ error: 'Enter your name.' });
-    if (r.players.size >= (r.isPublic ? 8 : 10) || r.phase !== 'WAITING') {
+    if (spectate || r.players.size >= (r.isPublic ? 8 : 10) || r.phase !== 'WAITING') {
       r.spectators ||= new Map();
       const sp = { id: randomUUID(), name, avatar: Number.isInteger(avatar) ? avatar : 0, isSpectator: true };
       r.spectators.set(sp.id, sp);
@@ -447,6 +505,15 @@ io.on('connection', socket => {
     r.customWords.push(w);
     ack({ ok: true }); sync(r);
   });
+  on('word:remove', ({ word }, ack) => {
+    const [r, p] = ctx();
+    if (!p || p.id !== r.hostId || r.phase !== 'WAITING') return ack({ error: 'Only the host can remove words in the lobby.' });
+    const index = (r.customWords || []).findIndex(entry => entry.toLowerCase() === String(word || '').toLowerCase());
+    if (index < 0) return ack({ error: 'Word not found.' });
+    r.customWords.splice(index, 1);
+    ack({ ok: true });
+    sync(r);
+  });
   on('bot:add', () => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || r.players.size >= (r.isPublic ? 8 : 10)) return;
@@ -457,12 +524,14 @@ io.on('connection', socket => {
     r.players.set(b.id, b);
     sync(r);
   });
-  on('game:start', ({ rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }) => {
+  on('game:start', ({ rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }) => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2
       || online(r).some(player => !player.isBot && !player.ready)) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
+    r.categories = Array.isArray(categories) ? [...new Set(categories.filter(category => Object.hasOwn(WORD_CATEGORIES, category)))].slice(0, 4) : [];
     r.chaos = Boolean(chaos);
+    r.speedMode = Boolean(speedMode);
     r.customOnly = Boolean(customOnly);
     r.teamMode = Boolean(teamMode);
     r.coopMode = Boolean(coopMode);
@@ -474,7 +543,11 @@ io.on('connection', socket => {
     r.oneLineMode = Boolean(oneLineMode);
     let ti = 0;
     for (const q of r.players.values()) { q.streak = 0; q.rerollUsed = false; q.team = r.teamMode ? (ti++ % 2 === 0 ? 'orange' : 'blue') : null; }
-    r.stats = { fastest: null, close: new Map(), fav: new Map() };
+    r.stats = {
+      fastest: null, close: new Map(), fav: new Map(), attempts: new Map(), correctGuesses: new Map(), wrong: new Map(),
+      midpointScores: r.rounds === 1 ? new Map([...r.players.values()].map(q => [q.id, q.score])) : null,
+      pointBreakdown: new Map([...r.players.values()].map(q => [q.id, { guesses: 0, bonuses: 0, drawer: 0 }]))
+    };
     r.round = 0; r.feed = []; r.bestTurn = null; r.turnGallery = []; r.crowdWinner = null; r.strokes = []; r.suddenDeath = false; r.suddenDeathDone = false; strokesOut(r);
     if (r.relayMode && online(r).filter(q => !q.isBot).length >= 2) return startRelay(r);
     newRound(r); nextTurn(r);
@@ -532,8 +605,9 @@ io.on('connection', socket => {
     if (!p || r.phase !== 'WORD_SELECTION' || p.id !== r.drawerId || p.rerollUsed) return;
     p.rerollUsed = true;
     const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
-    let pool = tier.filter(w => !r.used.has(w) && !r.choices.includes(w));
-    if (pool.length < 3) pool = tier.filter(w => !r.choices.includes(w));
+    const availableWords = wordPool(r, tier);
+    let pool = availableWords.filter(w => !r.used.has(w) && !r.choices.includes(w));
+    if (pool.length < 3) pool = availableWords.filter(w => !r.choices.includes(w));
     r.choices = [0, 1, 2].map(() => pool.splice(randomInt(pool.length), 1)[0]);
     sync(r);
   });
@@ -556,12 +630,13 @@ io.on('connection', socket => {
     .filter(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite))
     .map(q => q.map(v => Math.min(1, Math.max(0, v))));
   on('draw:start', ({ id, color, size, pts, mirror, shape, brushType }) => {
-    const r = drawer();
+    const r = drawer(), [, p] = ctx();
     if (!r || r.strokes.length >= 1000 || (color !== 'rainbow' && !/^#[0-9a-f]{6}$/i.test(color))) return;
     const sh = ['free', 'line', 'circle', 'box'].includes(shape) ? shape : 'free';
     const bt = ['pen', 'spray', 'marker'].includes(brushType) ? brushType : 'pen';
-    const s = { id: String(id), color, size: Math.min(0.08, Math.max(0.002, +size || 0.01)), mirror: Boolean(mirror), shape: sh, brushType: bt, points: points(pts) };
+    const s = { id: String(id), color, size: Math.min(0.08, Math.max(0.002, +size || 0.01)), mirror: Boolean(mirror), shape: sh, brushType: bt, points: points(pts), ...(r.phase === 'WAITING' ? { by: p?.name } : {}) };
     r.strokes.push(s); r.redoStrokes = []; socket.to(r.code).emit('draw:start', s);
+    if (r.phase === 'WAITING') sync(r);
   });
   on('draw:move', ({ id, pts, replaceEnd }) => {
     const r = drawer(), s = r?.strokes.find(st => st.id === id); if (!s || s.points.length > 3000) return;
@@ -599,14 +674,39 @@ io.on('connection', socket => {
     r.drawerHintUsed = true;
     sync(r);
   });
-  on('draw:undo', () => { const r = drawer(); if (r?.strokes.length) { r.redoStrokes ||= []; r.redoStrokes.push(r.strokes.pop()); strokesOut(r); } });
-  on('draw:redo', () => { const r = drawer(); if (r?.redoStrokes?.length) { r.strokes.push(r.redoStrokes.pop()); strokesOut(r); } });
-  on('draw:clear', () => { const r = drawer(); if (r) { r.strokes = []; r.redoStrokes = []; strokesOut(r); } });
+  on('draw:undo', () => { const r = drawer(); if (r?.strokes.length) { r.redoStrokes ||= []; r.redoStrokes.push(r.strokes.pop()); strokesOut(r); if (r.phase === 'WAITING') sync(r); } });
+  on('draw:redo', () => { const r = drawer(); if (r?.redoStrokes?.length) { r.strokes.push(r.redoStrokes.pop()); strokesOut(r); if (r.phase === 'WAITING') sync(r); } });
+  on('draw:clear', () => { const r = drawer(); if (r) { r.strokes = []; r.redoStrokes = []; strokesOut(r); if (r.phase === 'WAITING') sync(r); } });
   on('turn:continue', () => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'TURN_REVEAL') return;
     clearTimeout(r.timer);
     nextTurn(r);
+  });
+  on('player:leave', (_, ack) => {
+    const [r, p] = ctx();
+    if (!r || !p) return ack({ error: 'Player session not found.' });
+    if (r.spectators?.has(p.id)) {
+      r.spectators.delete(p.id);
+      socket.leave(p.id);
+      socket.leave(r.code);
+      socket.data = {};
+      ack({ ok: true });
+      sync(r);
+      return;
+    }
+    if (!r.players.has(p.id)) return ack({ error: 'Player session not found.' });
+    clearTimeout(p.dropTimer);
+    r.players.delete(p.id);
+    r.queue = r.queue.filter(id => id !== p.id);
+    if (r.hostId === p.id) r.hostId = online(r).find(q => !q.isBot)?.id || null;
+    socket.leave(p.id);
+    socket.leave(r.code);
+    socket.data = {};
+    ack({ ok: true });
+    if (r.drawerId === p.id && r.phase === 'DRAWING') reveal(r);
+    else if (r.drawerId === p.id && r.phase === 'WORD_SELECTION') nextTurn(r);
+    else { sync(r); checkAll(r); }
   });
   const REACTIONS = new Set(['😂', '🔥', '👏', '🤯', '❤️', '🎨']);
   on('react', ({ emoji }) => {
@@ -624,6 +724,7 @@ io.on('connection', socket => {
     if (!r?.chaos || r.phase !== 'DRAWING' || !p || p.id === r.drawerId || p.score < 50 || r.sabotage) return;
     if (!['flip', 'blind', 'tiny', 'gray'].includes(type)) return;
     p.score -= 50;
+    recordPoints(r, p.id, 'bonuses', -50);
     r.sabotage = { type, by: p.name, endsAt: Date.now() + 5500 };
     clearTimeout(r.sabotageTimer);
     r.sabotageTimer = setTimeout(() => { r.sabotage = null; sync(r); }, 5500);
@@ -633,6 +734,7 @@ io.on('connection', socket => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'WORD_SELECTION' || p.id === r.drawerId || p.score < 50 || r.bets?.has(p.id)) return;
     p.score -= 50;
+    recordPoints(r, p.id, 'bonuses', -50);
     r.bets.add(p.id);
     sync(r);
   });
@@ -676,28 +778,36 @@ io.on('connection', socket => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'DRAWING' || p.id === r.drawerId || p.id === r.coDrawerId || guessed(r, p.id)) return;
     const g = norm(text).slice(0, 40), gs = squash(g), ws = squash(r.word); if (!gs) return;
+    if (r.stats) r.stats.attempts.set(p.id, (r.stats.attempts.get(p.id) || 0) + 1);
     if (gs === ws) { // 'autorickshaw' matches 'Auto Rickshaw'
       const mult = (isBlitz(r) ? 2 : 1) * (r.noBlanksMode ? 1.5 : 1);
       p.streak = (p.streak || 0) + 1;
       const bonus = p.streak >= 2 ? 50 : 0;
-      const turnDur = r.suddenDeath ? 20000 : isBlitz(r) ? 30000 : TIME.DRAWING;
+      const turnDur = r.suddenDeath ? 20000 : r.speedMode ? 25000 : isBlitz(r) ? 30000 : TIME.DRAWING;
       const elapsed = Math.max(0, turnDur - Math.max(0, r.endsAt - Date.now()));
       const betWin = r.bets?.has(p.id) && elapsed <= 20000 ? 150 : 0;
       const lightning = elapsed <= 8000 ? 50 : 0;
-      let pts = Math.round(RANK[Math.min(r.correct.length, 4)] * mult) + bonus + betWin + lightning;
-      if (r.allIns?.has(p.id)) pts *= 2;
+      const basePts = Math.round(RANK[Math.min(r.correct.length, 4)] * mult);
+      const beforeAllIn = basePts + bonus + betWin + lightning;
+      const allInBonus = r.allIns?.has(p.id) ? beforeAllIn : 0;
+      const pts = beforeAllIn + allInBonus;
       p.score += pts; r.correct.push({ id: p.id, name: p.name, points: pts });
+      if (r.stats) r.stats.correctGuesses.set(p.id, (r.stats.correctGuesses.get(p.id) || 0) + 1);
+      recordPoints(r, p.id, 'guesses', basePts);
+      recordPoints(r, p.id, 'bonuses', bonus + betWin + lightning + allInBonus);
       if (lightning) io.to(r.code + ':tv').emit('lightning', { id: randomUUID(), name: p.name });
       if (r.stats && (!r.stats.fastest || elapsed < r.stats.fastest.ms)) r.stats.fastest = { name: p.name, ms: elapsed };
-      const d = r.players.get(r.drawerId); if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; }
+      const d = r.players.get(r.drawerId); if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; recordPoints(r, d.id, 'drawer', 100 * mult); }
       addFeed(r, { ok: true, name: p.name, avatar: p.avatar, streak: p.streak, points: pts, fastest: r.correct.length === 1 });
       ack({ correct: true, streak: p.streak }); sync(r); checkAll(r);
     } else if (gs.includes(ws) || lev(gs, ws) <= (ws.length <= 4 ? 1 : 2)) {
       if (r.stats) r.stats.close.set(p.id, (r.stats.close.get(p.id) || 0) + 1);
+      if (r.stats) r.stats.wrong.set(p.id, (r.stats.wrong.get(p.id) || 0) + 1);
       ack({ close: true, temp: 'hot' }); // kept off the TV so it can't leak the answer
     }
     else {
       const temp = lev(gs, ws) <= 4 ? 'warm' : 'cold';
+      if (r.stats) r.stats.wrong.set(p.id, (r.stats.wrong.get(p.id) || 0) + 1);
       addFeed(r, { name: p.name, avatar: p.avatar, text: g }); ack({ temp }); sync(r);
     }
   });

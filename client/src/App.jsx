@@ -5,10 +5,14 @@ import MobileController from './MobileController.jsx';
 import { socket } from './socket.js';
 
 function Home() {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => {
+    try { return localStorage.getItem('sketchrush_name') || ''; }
+    catch { return ''; }
+  });
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showHowToPlay, setShowHowToPlay] = useState(false);
 
   const quickPlay = e => {
     e.preventDefault();
@@ -31,12 +35,16 @@ function Home() {
     <main className="min-h-dvh grid place-content-center gap-5 p-5 text-center">
       <div>
         <p className="text-sm font-extrabold uppercase tracking-[.25em] text-orange-200">Draw it. Guess it. Laugh about it.</p>
-        <h1 className="mt-2 text-6xl font-extrabold">🎨 SketchRush</h1>
+        <h1 className="mt-4 text-5xl font-extrabold"><span className="mr-2 text-4xl">🎨</span>SketchRush</h1>
         <p className="mt-2 text-white/70">The drawing party game to play with your friends.</p>
       </div>
       <form onSubmit={quickPlay} className="mx-auto flex w-full max-w-md flex-col gap-3">
         <input className="field text-center" aria-label="Your nickname" placeholder="Enter your nickname" maxLength={14}
-          value={name} onChange={e => setName(e.target.value)} />
+          value={name} onChange={e => {
+            const value = e.target.value;
+            setName(value);
+            try { localStorage.setItem('sketchrush_name', value); } catch {}
+          }} />
         <button className="btn text-xl" disabled={!name.trim() || busy}>
           {busy ? 'Finding players…' : '⚡ Quick Play'}
         </button>
@@ -45,11 +53,30 @@ function Home() {
       <form onSubmit={joinRoom} className="mx-auto flex w-full max-w-md gap-2">
         <input className="field min-w-0 flex-1 text-center uppercase tracking-widest" aria-label="Room code"
           placeholder="Room code" maxLength={4} value={code}
-          onChange={e => setCode(e.target.value.toUpperCase())} />
+          onChange={e => setCode(e.target.value.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase())} />
         <button className="glass px-4 font-extrabold disabled:opacity-40" disabled={code.length !== 4}>
           🔑 Join Room
         </button>
       </form>
+      <button type="button" onClick={() => setShowHowToPlay(open => !open)}
+        className="mx-auto text-sm font-bold text-orange-200 underline underline-offset-4">
+        {showHowToPlay ? 'Hide how to play ↑' : 'How to play →'}
+      </button>
+      {showHowToPlay && (
+        <ol className="mx-auto grid w-full max-w-md gap-2 text-left sm:grid-cols-3">
+          {[
+            ['1', 'Join a room', 'Quick Play or invite your friends.'],
+            ['2', 'Draw the word', 'Take turns making a sketch.'],
+            ['3', 'Guess and score', 'Guess fast to earn more points!'],
+          ].map(([step, title, description]) => (
+            <li key={step} className="glass p-3">
+              <span className="grid h-7 w-7 place-items-center rounded-full bg-orange-400/20 font-extrabold text-orange-200">{step}</span>
+              <h2 className="mt-2 font-extrabold">{title}</h2>
+              <p className="text-sm text-white/65">{description}</p>
+            </li>
+          ))}
+        </ol>
+      )}
       <p role="alert" className="min-h-6 text-amber-300">{error}</p>
       <Analytics />
     </main>

@@ -15,6 +15,11 @@ export default function TVView() {
   const [lightningBy, setLightningBy] = useState('');
   const [replaySpeed, setReplaySpeed] = useState(1);
   const [voiceOn, setVoiceOn] = useState(true);
+  const [tvMode, setTvMode] = useState(() => localStorage.getItem('sketchrush_tv_mode') === 'true');
+  const [roomActionMessage, setRoomActionMessage] = useState('');
+  const [correctAnnouncement, setCorrectAnnouncement] = useState(null);
+  const [showCelebration, setShowCelebration] = useState(true);
+  const announcementCount = useRef(0);
   const prev = useRef({ phase: null, correct: 0, players: 0, sec: null });
   const ms = useMsLeft(s?.deadline);
   useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
@@ -57,6 +62,7 @@ export default function TVView() {
         if (voiceOn && s.word) speak(`The word was ${s.word}`);
       }
       else if (s.phase === 'GAME_OVER') {
+        setShowCelebration(true);
         playFanfare();
         const win = [...s.players].sort((a, b) => b.score - a.score)[0];
         if (voiceOn && win) speak(`${win.name} wins the game with ${win.score} points!`);
@@ -70,10 +76,23 @@ export default function TVView() {
     prev.current = { phase: s.phase, correct: s.correct.length, players: s.players.length, sec: secs };
   }, [s, secs]);
   useEffect(() => () => stopMusic(), []);
+  useEffect(() => {
+    if (!s || s.phase !== 'DRAWING') {
+      announcementCount.current = 0;
+      setCorrectAnnouncement(null);
+      return;
+    }
+    if (s.correct.length <= announcementCount.current) return;
+    announcementCount.current = s.correct.length;
+    const guess = s.correct[s.correct.length - 1];
+    setCorrectAnnouncement({ ...guess, id: `${s.code}-${s.round}-${s.turn}-${s.correct.length}` });
+    const timer = setTimeout(() => setCorrectAnnouncement(null), 2800);
+    return () => clearTimeout(timer);
+  }, [s]);
 
   if (!s) return <p className="p-10 text-3xl">Connecting to server…</p>;
 
-  const total = s.phase === 'DRAWING' ? (s.suddenDeath ? 20 : s.blitz ? 30 : 60) : TOTAL[s.phase];
+  const total = s.phase === 'DRAWING' ? (s.suddenDeath ? 20 : s.speedMode ? 25 : s.blitz ? 30 : 60) : TOTAL[s.phase];
   const pct = total ? Math.min(100, (ms / (total * 1000)) * 100) : 0;
   const urgent = s.phase === 'DRAWING' && secs <= 10;
   const byId = Object.fromEntries(s.players.map(p => [p.id, p]));
@@ -90,23 +109,56 @@ export default function TVView() {
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     else document.documentElement.requestFullscreen?.().catch(() => {});
   };
+  const toggleTvMode = () => {
+    const next = !tvMode;
+    setTvMode(next);
+    localStorage.setItem('sketchrush_tv_mode', String(next));
+    if (next && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  const copyRoomValue = async value => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setRoomActionMessage(value === s.code ? 'Room code copied!' : 'Invite link copied!');
+      setTimeout(() => setRoomActionMessage(''), 1800);
+    } catch {
+      setRoomActionMessage('Clipboard unavailable — share the QR code instead.');
+      setTimeout(() => setRoomActionMessage(''), 3000);
+    }
+  };
+  const shareRoom = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Join my SketchRush room', text: `Room code: ${s.code}`, url });
+      else await copyRoomValue(url);
+    } catch (e) {
+      if (e.name !== 'AbortError') setRoomActionMessage('Could not share the invite. Use the room code or QR.');
+    }
+  };
   const blazeScore = s.teamMode ? s.players.filter(p => p.team === 'orange').reduce((a, b) => a + b.score, 0) : 0;
   const frostScore = s.teamMode ? s.players.filter(p => p.team === 'blue').reduce((a, b) => a + b.score, 0) : 0;
 
   let stage;
   if (lobby) stage = (
-    <div className="h-full w-full flex items-center justify-center gap-[3vw] px-[2vw]">
-      <div className="flex items-center gap-[2.5vw]">
-        <div className="bg-white p-[1vw] rounded-3xl shrink-0"><QRCodeSVG value={url} className="w-[15vw] h-[15vw]" /></div>
-        <div>
-          <h1 className="text-[4vw] font-extrabold leading-none">SketchRush</h1>
-          <p className="text-[7.5vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
-          <p className="text-[1.2vw] break-all">{url}</p>
-          <p className="text-[1.4vw] opacity-70">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start when everyone is ready.'}</p>
+    <div className="h-full w-full flex items-center justify-center gap-[2vw] px-[1.5vw]">
+      <div className="w-[25%] shrink-0 flex flex-col items-center gap-[.6vw] text-center">
+        <div className="bg-white p-[.8vw] rounded-3xl"><QRCodeSVG value={url} className="w-[12vw] h-[12vw]" /></div>
+        <p className="text-[1.35vw] font-extrabold text-orange-200">📱 Scan to join with your phone</p>
+        <p className="text-[1vw] text-white/65">No app installation required</p>
+        <div className="flex flex-wrap justify-center gap-[.4vw]">
+          <button type="button" onClick={() => copyRoomValue(s.code)} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">📋 Copy code</button>
+          <button type="button" onClick={() => copyRoomValue(url)} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">🔗 Copy link</button>
+          <button type="button" onClick={shareRoom} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">Share</button>
         </div>
+        {roomActionMessage && <p role="status" className="text-[.85vw] text-emerald-200">{roomActionMessage}</p>}
       </div>
-      <div className="w-[28vw] shrink-0 flex flex-col gap-[.5vw] rounded-2xl bg-black/40 border border-white/15 p-[.8vw]">
+      <div className="w-[35%] min-w-0 text-center">
+          <h1 className="text-[4vw] font-extrabold leading-none">SketchRush</h1>
+          <p className="text-[6vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
+          <p className="mt-[.5vw] text-[1.2vw]">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start when everyone is ready.'}</p>
+          {s.players.length < 2 && <p className="text-[1vw] text-white/60">Invite a friend to start the party.</p>}
+      </div>
+      <div className="w-[40%] shrink-0 flex flex-col gap-[.5vw] rounded-2xl bg-black/40 border border-white/15 p-[.8vw]">
         <span className="text-[1.1vw] font-extrabold text-emerald-300 text-center">🎨 Lobby Graffiti Wall</span>
+        <span className="text-center text-[.95vw] text-white/70">{s.wallArtist ? `Latest doodle by ${s.wallArtist}` : 'Draw together while you wait'}</span>
         <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
           <DrawingCanvas fit />
         </div>
@@ -190,20 +242,24 @@ export default function TVView() {
     const dots = ['#fbbf24', '#fb7185', '#34d399', '#60a5fa', '#c084fc', '#fb923c'];
     stage = (
       <div className="relative w-full h-full flex gap-[1.5vw] p-[1.5vw] items-stretch overflow-hidden rounded-2xl bg-black/25 border border-white/10">
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {showCelebration && <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {Array.from({ length: 18 }, (_, i) => (
             <span key={i} className="confetti absolute top-0 w-2.5 h-4 rounded-sm"
               style={{ left: `${(i * 5.7) % 100}%`, background: dots[i % dots.length], '--dur': `${3.8 + (i % 4) * 0.7}s`, '--delay': `${(i % 6) * -0.6}s` }} />
           ))}
-        </div>
+        </div>}
 
         <div className="relative flex-1 min-w-0 flex flex-col items-center justify-between">
           <div className="text-center mt-[.5vw]">
             <h1 className="text-[3vw] font-extrabold tracking-tight leading-none bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">
               Final Standings
             </h1>
-            <p className="text-[1.25vw] text-white/60 mt-[.3vw]">Host can tap Play Again on their phone</p>
-            {s.awards && (s.awards.fastest || s.awards.fav || s.awards.close) && (
+            <div className="mt-[.3vw] flex items-center justify-center gap-2">
+              <p className="text-[1.25vw] text-white/60">Rematch or change modes from the lobby</p>
+              {showCelebration && <button type="button" onClick={() => setShowCelebration(false)}
+                className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[.9vw] font-bold">Skip celebration →</button>}
+            </div>
+            {s.awards && (s.awards.fastest || s.awards.fav || s.awards.close || s.awards.mostAccurate || s.awards.mostWrong || s.awards.biggestComeback) && (
               <div className="flex flex-wrap justify-center gap-[.6vw] mt-[.6vw]">
                 {s.awards.fastest && (
                   <span className="rounded-full bg-amber-400/15 border border-amber-300/30 px-[.9vw] py-[.25vw] text-[1.05vw] font-bold text-amber-200">
@@ -270,11 +326,19 @@ export default function TVView() {
             <h2 className="text-[1.3vw] font-extrabold text-white/80 mb-[.5vw] shrink-0">Leaderboard</h2>
             <div className="flex-1 min-h-0 overflow-y-auto space-y-[.45vw]">
               {ranked.map((p, i) => (
-                <div key={p.id} className={`flex items-center gap-[.6vw] rounded-xl px-[.7vw] py-[.35vw] text-[1.2vw] ${i === 0 ? 'bg-amber-400/15 border border-amber-300/30' : 'bg-white/5'}`}>
-                  <span className="w-[1.8vw] font-extrabold text-white/60">#{i + 1}</span>
-                  <Avatar id={p.avatar} className="w-[2.2vw] h-[2.2vw] shrink-0" />
-                  <span className="font-bold truncate flex-1">{p.name}</span>
-                  <span className="font-extrabold text-orange-300 tabular-nums">{p.score}</span>
+                <div key={p.id}>
+                  <div className={`flex items-center gap-[.6vw] rounded-xl px-[.7vw] py-[.35vw] text-[1.2vw] ${i === 0 ? 'bg-amber-400/15 border border-amber-300/30' : 'bg-white/5'}`}>
+                    <span className="w-[1.8vw] font-extrabold text-white/60">#{i + 1}</span>
+                    <Avatar id={p.avatar} className="w-[2.2vw] h-[2.2vw] shrink-0" />
+                    <span className="font-bold truncate flex-1">{p.name}</span>
+                    <span className="font-extrabold text-orange-300 tabular-nums">{p.score}</span>
+                    {p.isBot && <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[.8vw] font-extrabold text-sky-200">BOT</span>}
+                  </div>
+                  {s.scoreBreakdown?.[p.id] && (
+                    <p className="ml-[3.8vw] text-[.85vw] text-white/55">
+                      Guesses {s.scoreBreakdown[p.id].guesses >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].guesses} · Bonuses {s.scoreBreakdown[p.id].bonuses >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].bonuses} · Drawing {s.scoreBreakdown[p.id].drawer >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].drawer}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -286,6 +350,12 @@ export default function TVView() {
   else stage = (
     <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center bg-black/30 p-2">
       <DrawingCanvas fit theme={s.theme} fog={Boolean(s.fogMode && s.phase === 'DRAWING')} replay={s.phase === 'TURN_REVEAL'} replaySpeed={replaySpeed} />
+      {s.phase === 'DRAWING' && correctAnnouncement && (
+        <div key={correctAnnouncement.id} className="pop-in absolute inset-x-0 top-[22%] z-20 mx-auto w-fit rounded-3xl border border-emerald-200/50 bg-emerald-600/95 px-[3vw] py-[1.2vw] text-center text-white shadow-2xl">
+          <p className="text-[2.6vw] font-extrabold">🎉 {correctAnnouncement.name} GOT IT!</p>
+          <p className="text-[1.8vw] font-extrabold text-emerald-100">+{correctAnnouncement.points} POINTS</p>
+        </div>
+      )}
       {s.phase === 'DRAWING' && lightningBy && (
         <div className="pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-20 rounded-full bg-linear-to-r from-amber-300 to-orange-500 text-black font-extrabold px-5 py-1.5 text-[1.4vw] shadow-xl">
           ⚡ LIGHTNING GUESS by {lightningBy}! (+50)
@@ -341,7 +411,7 @@ export default function TVView() {
     </div>);
 
   return (
-    <main className="h-screen w-screen overflow-hidden flex flex-col p-[1vw] gap-[1vw]">
+    <main className={`h-screen w-screen overflow-hidden flex flex-col p-[1vw] gap-[1vw] ${tvMode ? 'tv-display-mode' : ''}`}>
       <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.7vw] font-bold">
         <span className="flex items-center gap-[1vw]">
           {lobby || over ? 'SketchRush' : `Round ${s.round}/${s.rounds}  ·  Turn ${s.turn}/${s.turns}`}
@@ -366,22 +436,26 @@ export default function TVView() {
           {total > 0 && <b className={`text-[2.8vw] tabular-nums ${urgent ? 'text-red-400' : 'text-orange-300'}`}>{secs}s</b>}
           {s.spectatorCount > 0 && <span className="text-[1.2vw] text-amber-200">🍿{s.spectatorCount}</span>}
           <span>Room {s.code}</span>
-          <button type="button" onClick={() => setVoiceOn(v => !v)} aria-label="Toggle voice announcer"
+          <button type="button" onClick={toggleTvMode} aria-pressed={tvMode} aria-label="Toggle TV display mode"
+            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.2vw] leading-none transition">
+            {tvMode ? '📺 TV Mode On' : '📺 TV Mode'}
+          </button>
+          {!tvMode && <button type="button" onClick={() => setVoiceOn(v => !v)} aria-label="Toggle voice announcer"
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             {voiceOn ? '🎙️' : '🎙️̸'}
-          </button>
-          <button type="button" onClick={toggleFull} aria-label="Toggle fullscreen"
+          </button>}
+          {!tvMode && <button type="button" onClick={toggleFull} aria-label="Toggle fullscreen"
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             ⛶
-          </button>
-          <button type="button" onClick={toggleMusic} aria-label={musicOff ? 'Unmute music' : 'Mute music'}
+          </button>}
+          {!tvMode && <button type="button" onClick={toggleMusic} aria-label={musicOff ? 'Unmute music' : 'Mute music'}
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             {musicOff ? '🎵̸' : '🎵'}
-          </button>
-          <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+          </button>}
+          {!tvMode && <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
             className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
             {muted ? '🔇' : '🔊'}
-          </button>
+          </button>}
         </span>
         {total > 0 && (
           <div className="absolute inset-x-0 bottom-0 h-[.55vw] bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={secs}>
@@ -401,7 +475,7 @@ export default function TVView() {
       )}
 
       <div className="flex-1 min-h-0 flex gap-4 relative">
-        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || spyVote ? 'w-full' : ''}`}>{stage}</section>
+        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || spyVote || tvMode ? 'w-full' : ''}`}>{stage}</section>
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-50">
           {reacts.map(r => (
             <div key={r.id} style={{ left: `${r.left}%` }}
@@ -433,7 +507,7 @@ export default function TVView() {
                 </div>))}
             </div>
           </aside>)}
-        {!lobby && !over && !voting && !relay && !spyVote && (
+        {!tvMode && !lobby && !over && !voting && !relay && !spyVote && (
           <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col justify-end gap-[.5vw] text-[1.4vw]">
             {!s.feed.length && <p className="opacity-60">Guesses appear here.</p>}
             {s.feed.map(f => f.ok ? (

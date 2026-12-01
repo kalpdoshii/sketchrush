@@ -30,7 +30,12 @@ const DEFS = [
   { bg: '#6366f1', skin: '#ffe0bd', hair: '#78350f', style: 'curly', shirt: '#c7d2fe', mouth: 'smile', beard: true },
   { bg: '#84cc16', skin: '#e8b88a', hair: '#4b5563', style: 'bob', shirt: '#365314', mouth: 'smirk', glasses: true }
 ];
-export const AVATAR_COUNT = DEFS.length;
+const EXTRA_AVATARS = [
+  ['🧑‍🎨', '#7c3aed'], ['👽', '#16a34a'], ['🤖', '#64748b'], ['🐸', '#22c55e'],
+  ['🐱', '#f97316'], ['👑', '#eab308'], ['🥷', '#334155'], ['👻', '#a78bfa'],
+  ['🦊', '#ea580c'], ['🐼', '#475569'], ['🦄', '#ec4899'], ['🐙', '#06b6d4']
+];
+export const AVATAR_COUNT = DEFS.length + EXTRA_AVATARS.length;
 const INK = '#2b1408';
 const MOUTH = {
   smile: <path d="M44 57Q50 63 56 57" stroke={INK} strokeWidth="2.2" fill="none" strokeLinecap="round" />,
@@ -40,7 +45,15 @@ const MOUTH = {
 };
 
 export default function Avatar({ id = 0, className = '' }) {
-  const d = DEFS[((Number(id) || 0) % DEFS.length + DEFS.length) % DEFS.length];
+  const avatarId = ((Number(id) || 0) % AVATAR_COUNT + AVATAR_COUNT) % AVATAR_COUNT;
+  if (avatarId >= DEFS.length) {
+    const [emoji, bg] = EXTRA_AVATARS[avatarId - DEFS.length];
+    return <span role="img" aria-label={`Avatar ${avatarId + 1}`} title={`Avatar ${avatarId + 1}`}
+      className={`grid shrink-0 place-items-center rounded-full ring-2 ring-white/30 text-[1.7em] ${className}`} style={{ backgroundColor: bg }}>
+      {emoji}
+    </span>;
+  }
+  const d = DEFS[avatarId];
   const h = HAIR[d.style];
   return (
     <svg viewBox="0 0 100 100" role="img" aria-label={`Avatar ${Number(id) + 1}`}

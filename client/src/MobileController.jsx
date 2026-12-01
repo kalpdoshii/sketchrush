@@ -9,15 +9,27 @@ const SIZES = [0.008, 0.02, 0.045];
 const REACTIONS = ['😂', '🔥', '👏', '🤯', '❤️', '🎨'];
 const STAMPS = ['👀', '⭐', '💥', '❤️', '👑'];
 const MOODS = ['', '😎', '🤯', '😴', '🔥'];
+const WORD_CATEGORIES = ['Animals', 'Food', 'Technology', 'Indian Culture', 'Cricket', 'Nature', 'Sports', 'Countries', 'Movies', 'Games', 'Memes'];
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
 const tool = on => `h-10 rounded-2xl border bg-white/10 grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
 export default function MobileController({ initialCode }) {
   const [s, setState] = useGame();
   const [code, setCode] = useState(initialCode);
-  const [name, setName] = useState('');
-  const [avatar, setAvatar] = useState(() => Math.floor(Math.random() * AVATAR_COUNT));
+  const [name, setName] = useState(() => {
+    try { return localStorage.getItem('sketchrush_name') || ''; }
+    catch { return ''; }
+  });
+  const [avatar, setAvatar] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sketchrush_avatar');
+      const value = Number(saved);
+      if (saved !== null && Number.isInteger(value) && value >= 0 && value < AVATAR_COUNT) return value;
+    } catch {}
+    return Math.floor(Math.random() * AVATAR_COUNT);
+  });
   const [taken, setTaken] = useState([]);
+  const [spectate, setSpectate] = useState(false);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const [toast, setToast] = useState(null);
@@ -32,8 +44,12 @@ export default function MobileController({ initialCode }) {
   const [shape, setShape] = useState('free');
   const [brushType, setBrushType] = useState('pen');
   const [stamp, setStamp] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+  const [showMoreReactions, setShowMoreReactions] = useState(false);
   const [rounds, setRounds] = useState(2);
   const [chaos, setChaos] = useState(false);
+  const [speedMode, setSpeedMode] = useState(false);
   const [teamMode, setTeamMode] = useState(false);
   const [coopMode, setCoopMode] = useState(false);
   const [relayMode, setRelayMode] = useState(false);
@@ -43,11 +59,13 @@ export default function MobileController({ initialCode }) {
   const [noBlanksMode, setNoBlanksMode] = useState(false);
   const [oneLineMode, setOneLineMode] = useState(false);
   const [showModes, setShowModes] = useState(false);
+  const [showPresets, setShowPresets] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [graffiti, setGraffiti] = useState(false);
   const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(socket.connected);
   const [stats, setStats] = useState(() => {
     try { return JSON.parse(localStorage.getItem('sketchrush_stats')) || { games: 0, wins: 0, best: 0 }; }
     catch { return { games: 0, wins: 0, best: 0 }; }
@@ -68,6 +86,13 @@ export default function MobileController({ initialCode }) {
         if (r.error) { sessionStorage.removeItem('player'); setState(null); setError(r.error); }
       });
   }, []);
+  useEffect(() => {
+    const onConnect = () => setSocketConnected(true);
+    const onDisconnect = () => setSocketConnected(false);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); };
+  }, []);
   useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); setTemp(null); }, [turnKey]);
   const prevHaptic = useRef({ phase: null, sab: null, sec10: false });
   useEffect(() => {
@@ -78,6 +103,14 @@ export default function MobileController({ initialCode }) {
     if (s.phase === 'DRAWING' && secs === 10 && !prevHaptic.current.sec10) navigator.vibrate?.(35);
     prevHaptic.current = { phase: s.phase, sab: s.sabotage?.type || null, sec10: s.phase === 'DRAWING' && secs === 10 };
   }, [s, secs]);
+  useEffect(() => {
+    const player = s?.players?.find(p => p.id === s.you);
+    if (!player) return;
+    try {
+      localStorage.setItem('sketchrush_name', player.name);
+      localStorage.setItem('sketchrush_avatar', String(player.avatar));
+    } catch {}
+  }, [s?.you, s?.players]);
   useEffect(() => {
     if (s?.phase !== 'GAME_OVER') { savedEnd.current = false; return; }
     if (savedEnd.current) return;
@@ -103,9 +136,13 @@ export default function MobileController({ initialCode }) {
 
   const join = e => {
     e.preventDefault(); setError('');
-    socket.emit('player:join', { code, name, avatar }, r => {
+    socket.emit('player:join', { code, name, avatar, spectate }, r => {
       if (r.error) return setError(r.error);
       sessionStorage.setItem('player', JSON.stringify({ code, playerId: r.playerId }));
+      try {
+        localStorage.setItem('sketchrush_name', name);
+        localStorage.setItem('sketchrush_avatar', String(avatar));
+      } catch {}
     });
   };
   const flash = t => { setToast(t); setTimeout(() => setToast(null), 2200); };
@@ -131,8 +168,13 @@ export default function MobileController({ initialCode }) {
           🏆 {stats.wins} Wins · 🎮 {stats.games} Games · ⭐ Best {stats.best}
         </p>
       )}
-      <input className="field uppercase" aria-label="Room code" placeholder="Room code" maxLength={4} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
+      <input className="field uppercase" aria-label="Room code" placeholder="Enter 4-letter room code" maxLength={4} value={code}
+        onChange={e => setCode(e.target.value.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase())} />
       <input className="field" aria-label="Your name" placeholder="Your name" maxLength={14} value={name} onChange={e => setName(e.target.value)} />
+      <label className="flex items-center gap-2 text-sm text-white/75">
+        <input type="checkbox" checked={spectate} onChange={e => setSpectate(e.target.checked)} className="accent-orange-400" />
+        Join as a spectator (watch and react)
+      </label>
       <p className="text-white/70 -mb-1">Choose your character</p>
       <div className="grid grid-cols-4 gap-x-2 gap-y-3 py-1">
         {Array.from({ length: AVATAR_COUNT }, (_, i) => (
@@ -143,7 +185,7 @@ export default function MobileController({ initialCode }) {
             <Avatar id={i} className="w-full h-full" />
           </button>))}
       </div>
-      <button className="btn text-xl" disabled={code.length !== 4 || !name.trim()}>Join game</button>
+      <button className="btn text-xl" disabled={code.length !== 4 || !name.trim()}>{spectate ? 'Join as spectator' : 'Join game'}</button>
       <p role="alert" className="text-amber-300 min-h-6">{error}</p>
     </form>);
 
@@ -152,8 +194,29 @@ export default function MobileController({ initialCode }) {
   const drawer = s.players.find(p => p.id === s.drawerId);
   const count = s.players.filter(p => p.online).length;
   const allReady = s.players.filter(p => p.online && !p.isBot).every(p => p.ready);
+  const activeMode = relayMode ? 'relay' : teamMode ? 'team' : chaos ? 'chaos' : speedMode ? 'speed' : 'classic';
+  const modeDetails = {
+    classic: ['🎨 Classic', 'Draw and guess. Simple, speedy party fun.'],
+    speed: ['⚡ Speed Mode', 'Race the 25-second timer for fast, chaotic rounds.'],
+    chaos: ['🔥 Party Chaos', 'Random twists and undercover clues keep each round unpredictable.'],
+    team: ['🤝 Team Co-Op', 'Draw together and help your team guess the word.'],
+    relay: ['🎭 Relay', 'Pass drawings around and see how the story changes.'],
+  };
   const rank = [...s.players].sort((a, b) => b.score - a.score).findIndex(p => p.id === s.you) + 1;
   const myHit = s.correct.find(c => c.id === s.you);
+  const selectPreset = mode => {
+    setChaos(mode === 'chaos');
+    setSpeedMode(mode === 'speed');
+    setTeamMode(mode === 'team');
+    setCoopMode(mode === 'team');
+    setRelayMode(mode === 'relay');
+    setSpyMode(mode === 'chaos');
+    setInkMode(false);
+    setFogMode(false);
+    setNoBlanksMode(false);
+    setOneLineMode(false);
+    setShowPresets(false);
+  };
   const lobbyRoster = (
     <section className="rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
       <div className="mb-2 flex items-center justify-between">
@@ -166,8 +229,8 @@ export default function MobileController({ initialCode }) {
             <Avatar id={p.avatar} className="h-9 w-9" />
             <span className="min-w-0 flex-1 truncate text-sm font-bold">{p.name}</span>
             {p.id === s.hostId && <CrownIcon className="h-4 w-4 shrink-0" />}
-            <span className={`shrink-0 text-[11px] font-extrabold ${!p.online ? 'text-white/40' : p.ready || p.isBot ? 'text-emerald-300' : 'text-amber-200'}`}>
-              {!p.online ? 'Offline' : p.ready || p.isBot ? 'Ready' : 'Waiting'}
+            <span className={`shrink-0 text-[11px] font-extrabold ${!p.online ? 'text-rose-300' : p.ready || p.isBot ? 'text-emerald-300' : 'text-white/60'}`}>
+              {!p.online ? 'Disconnected' : p.ready || p.isBot ? '🟢 Ready' : 'Not ready'}
             </span>
           </div>
         ))}
@@ -215,8 +278,17 @@ export default function MobileController({ initialCode }) {
       setError('Could not copy the room code. You can share the invite link instead.');
     }
   };
+  const leaveRoom = () => {
+    const finishLeaving = () => {
+      sessionStorage.removeItem('player');
+      window.location.assign('/');
+    };
+    if (!socket.connected) return finishLeaving();
+    socket.timeout(1500).emit('player:leave', {}, finishLeaving);
+  };
   const secretWordBox = (
-    <form onSubmit={submitCustom} className="w-full space-y-1.5 pt-1">
+    <form onSubmit={submitCustom} className="w-full space-y-1.5 rounded-2xl border border-white/10 bg-black/20 p-2 text-left">
+      <p className="text-xs font-extrabold text-orange-200">🔐 Custom words for this room</p>
       <div className="flex gap-2">
         <input className="field flex-1 text-base py-2" placeholder="Add secret word (optional)" maxLength={24}
           value={customWord} onChange={e => setCustomWord(e.target.value)} />
@@ -224,6 +296,19 @@ export default function MobileController({ initialCode }) {
       </div>
       {(customMsg || s.customCount > 0) && (
         <p className="text-xs text-orange-200/80">{customMsg || `${s.customCount} secret word${s.customCount === 1 ? '' : 's'} in pool`}</p>
+      )}
+      {s.customWords?.length > 0 && (
+        <ul className="flex flex-wrap gap-1">
+          {s.customWords.map(word => (
+            <li key={word} className="flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1 text-xs">
+              <span>{word}</span>
+              {host && <button type="button" aria-label={`Remove ${word}`} onClick={() => socket.emit('word:remove', { word }, result => {
+                if (result?.error) setCustomMsg(result.error);
+                else setCustomMsg(`Removed "${word}"`);
+              })} className="rounded-full px-1 text-rose-200 hover:bg-rose-500/20">×</button>}
+            </li>
+          ))}
+        </ul>
       )}
     </form>
   );
@@ -252,6 +337,9 @@ export default function MobileController({ initialCode }) {
             {ic}
           </button>))}
       </div>
+      <button type="button" className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold" onClick={leaveRoom}>
+        🚪 Leave Spectator Mode
+      </button>
     </div>
   );
   else if (s.phase === 'WAITING') body = host ? (
@@ -264,31 +352,58 @@ export default function MobileController({ initialCode }) {
           {codeCopied ? '✅ Copied!' : `📋 Copy code ${s.code}`}
         </button>
         <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
-          className={`rounded-2xl border px-3 py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-amber-300/40 bg-amber-500/15 text-amber-100'}`}>
+          className={`rounded-2xl border px-3 py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
           {me?.ready ? '✓ Ready' : '⌛ Not Ready'}
         </button>
       </div>
       <div className="flex gap-2">{[1, 2, 3].map(n => (
         <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>))}</div>
-      <div className="flex gap-1 justify-center flex-wrap">
-        {[
-          ['🎯 Classic', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
-          ['🔥 Party Chaos', () => { setChaos(true); setTeamMode(false); setCoopMode(false); setRelayMode(false); setSpyMode(true); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
-          ['👥 Team Co-Op', () => { setChaos(false); setTeamMode(true); setCoopMode(true); setRelayMode(false); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
-          ['🎭 Relay', () => { setChaos(false); setTeamMode(false); setCoopMode(false); setRelayMode(true); setSpyMode(false); setInkMode(false); setFogMode(false); setNoBlanksMode(false); setOneLineMode(false); }],
-        ].map(([label, fn]) => (
-          <button key={label} type="button" onClick={fn}
-            className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-orange-200 active:scale-95">
-            {label}
+      <section className="rounded-2xl border border-white/10 bg-black/20 p-2 text-left">
+        <p className="px-1 text-[11px] font-extrabold uppercase tracking-wide text-white/50">🎮 Game mode</p>
+        <div className="mt-1 flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold text-orange-200">{modeDetails[activeMode][0]}</p>
+            <p className="text-xs text-white/65">{modeDetails[activeMode][1]}</p>
+          </div>
+          <button type="button" aria-expanded={showPresets} aria-controls="game-mode-options"
+            onClick={() => setShowPresets(open => !open)}
+            className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold">
+            {showPresets ? 'Close ▲' : 'Change ▾'}
           </button>
-        ))}
+        </div>
+        {showPresets && (
+          <div id="game-mode-options" className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            {Object.entries(modeDetails).map(([mode, [label, description]]) => (
+              <button key={mode} type="button" onClick={() => selectPreset(mode)}
+                aria-pressed={activeMode === mode}
+                className={`rounded-xl border p-2 text-left ${activeMode === mode ? 'border-orange-300 bg-orange-500/20' : 'border-white/10 bg-white/5'}`}>
+                <span className="block text-sm font-extrabold">{label}</span>
+                <span className="block text-xs text-white/60">{description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
+          className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
+          🤖 +Bot
+        </button>
+        <button className="btn flex-1 py-3 text-xl" disabled={count < 2 || !allReady}
+          onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
+          Start Game
+        </button>
       </div>
+      <p className={`text-xs font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-white/60'}`}>
+        {allReady && count >= 2 ? '🎉 Everyone is ready!' : 'Waiting for every player to be ready.'}
+      </p>
       <button type="button" onClick={() => setShowModes(v => !v)}
         className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-white/80">
         {showModes ? '▲ Hide Custom Modes' : '⚙️ Customize Modes'}
       </button>
       {showModes && (
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-1.5">
           <button type="button" onClick={() => setChaos(c => !c)}
             className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
             ⚡ Chaos: {chaos ? 'ON' : 'OFF'}
@@ -325,6 +440,23 @@ export default function MobileController({ initialCode }) {
             className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${oneLineMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
             〰️ One-Line Challenge: {oneLineMode ? 'ON' : 'OFF'}
           </button>
+          </div>
+          <section className="rounded-xl border border-white/10 bg-black/20 p-2 text-left">
+            <p className="mb-1 text-xs font-extrabold text-orange-200">🗂️ Word categories <span className="font-normal text-white/50">(choose up to 4)</span></p>
+            <div className="grid grid-cols-2 gap-1">
+              {WORD_CATEGORIES.map(category => (
+                <label key={category} className="flex items-center gap-2 rounded-lg bg-white/5 px-2 py-1 text-xs">
+                  <input type="checkbox" checked={categories.includes(category)} disabled={!categories.includes(category) && categories.length >= 4}
+                    onChange={e => setCategories(current => e.target.checked
+                      ? [...current, category]
+                      : current.filter(value => value !== category))}
+                    className="accent-orange-400" />
+                  {category}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1 text-[10px] text-white/50">{categories.length ? `Selected: ${categories.join(', ')}` : 'Mixed words from every category'}</p>
+          </section>
         </div>
       )}
       {s.customCount >= 3 && (
@@ -359,14 +491,6 @@ export default function MobileController({ initialCode }) {
           <b>⚡ Chaos:</b> Spend 50 pts to prank the drawer. <b>🕵️ Spy:</b> 1 player gets a decoy word. <b>🤝 Co-Op:</b> 2 drawers share 1 canvas. <b>🎭 Relay:</b> Draw → rotate → guess! <b>🖋️ Ink / 〰️ One-Line / 🌫️ Fog / 🙈 No Blanks:</b> Extra drawing twists.
         </p>
       )}
-      <div className="flex gap-2">
-        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
-          className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
-          🤖 +Bot
-        </button>
-        <button className="btn flex-1 text-xl" disabled={count < 2 || !allReady} onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode }); }}>Start Game</button>
-      </div>
-      <p className="text-xs opacity-75">{allReady ? 'Everyone is ready!' : 'Waiting for every player to be ready.'}</p>
     </div>
   ) : (
     <div className="m-auto w-full text-center space-y-3">
@@ -386,7 +510,7 @@ export default function MobileController({ initialCode }) {
           {wait('You’re in!', 'Waiting for the host to start.')}
           {lobbyRoster}
           <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
-            className={`w-full rounded-2xl border py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-amber-300/40 bg-amber-500/15 text-amber-100'}`}>
+            className={`w-full rounded-2xl border py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
             {me?.ready ? '✓ Ready — tap to change' : '⌛ Mark me Ready'}
           </button>
           <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-sm font-bold text-emerald-200">
@@ -449,8 +573,25 @@ export default function MobileController({ initialCode }) {
     </div>
   );
   else if (s.phase === 'GAME_OVER') body = (
-    <div className="m-auto flex flex-col items-center gap-3 text-center">
+    <div className="m-auto w-full max-h-full overflow-y-auto flex flex-col items-center gap-3 py-2 text-center">
       {wait('Game over', `You finished #${rank} with ${me?.score} pts.`)}
+      {s.scoreBreakdown?.[s.you] && (
+        <section className="w-full max-w-sm rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
+          <h3 className="mb-1 font-extrabold text-orange-200">Your score breakdown</h3>
+          <div className="flex justify-between text-sm"><span>Correct guesses</span><b>{s.scoreBreakdown[s.you].guesses >= 0 ? '+' : ''}{s.scoreBreakdown[s.you].guesses}</b></div>
+          <div className="flex justify-between text-sm"><span>Bonuses &amp; penalties</span><b>{s.scoreBreakdown[s.you].bonuses >= 0 ? '+' : ''}{s.scoreBreakdown[s.you].bonuses}</b></div>
+          <div className="flex justify-between text-sm"><span>Drawer points</span><b>{s.scoreBreakdown[s.you].drawer >= 0 ? '+' : ''}{s.scoreBreakdown[s.you].drawer}</b></div>
+          <div className="mt-1 flex justify-between border-t border-white/10 pt-1 font-extrabold"><span>Total</span><b>{me?.score}</b></div>
+        </section>
+      )}
+      {s.awards && (
+        <div className="flex flex-wrap justify-center gap-1.5 text-xs">
+          {s.awards.mostAccurate && <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-emerald-200">🎯 Most accurate: {s.awards.mostAccurate.name} ({s.awards.mostAccurate.accuracy}%)</span>}
+          {s.awards.mostWrong && <span className="rounded-full bg-amber-500/15 px-3 py-1 text-amber-200">😂 Boldest guesser: {s.awards.mostWrong.name} ({s.awards.mostWrong.count} guesses)</span>}
+          {s.awards.biggestComeback && <span className="rounded-full bg-sky-500/15 px-3 py-1 text-sky-200">🚀 Biggest comeback: {s.awards.biggestComeback.name} (+{s.awards.biggestComeback.points})</span>}
+          {s.awards.fav && <span className="rounded-full bg-pink-500/15 px-3 py-1 text-pink-200">🎨 Crowd favorite: {s.awards.fav.name}</span>}
+        </div>
+      )}
       {s.bestTurn && (
         <button type="button" onClick={() => downloadDrawingPng(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme)}
           className="rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-base font-bold">
@@ -463,7 +604,9 @@ export default function MobileController({ initialCode }) {
           📸 Save 2x2 Match Collage
         </button>
       )}
-      {host && <button className="btn" onClick={() => socket.emit('game:again')}>Play Again</button>}
+      {host && <button className="btn w-full max-w-sm py-3 text-xl" onClick={() => socket.emit('game:again')}>🔄 Play Again / Change Mode</button>}
+      {host && <p className="text-xs text-white/60">Return to the lobby to choose another mode.</p>}
+      <button type="button" className="rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold" onClick={leaveRoom}>🚪 Leave Room</button>
     </div>);
   else if (s.phase === 'TURN_REVEAL') body = (
     <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
@@ -534,7 +677,7 @@ export default function MobileController({ initialCode }) {
       : (activeTheme !== 'white' && color === '#111111' ? '#ffffff' : color);
     const eraserColor = (THEMES[activeTheme] || THEMES.white).bg;
     body = (
-    <div className="flex-1 min-h-0 flex flex-col justify-center gap-1.5">
+    <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-start gap-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-lg truncate">Draw: <b>{s.word}</b></p>
         <div className="flex gap-1 shrink-0">
@@ -566,49 +709,101 @@ export default function MobileController({ initialCode }) {
       {s.oneLineMode && (
         <p className="text-center text-xs font-extrabold text-sky-300">〰️ One-Line Mode: Draw in 1 continuous stroke! (↩ to retry)</p>
       )}
-      <DrawingCanvas className="w-full max-w-[34dvh] mx-auto" brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
+      <DrawingCanvas className="w-full max-w-[52dvh] mx-auto" brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
         onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
         mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
         maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
         flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
         brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
-      <label className="flex items-center gap-2 px-1 text-xs font-bold text-white/80">
+      <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-1.5 text-xs font-bold text-white/80">
         <span>Brush size</span>
         <input aria-label="Brush size" className="flex-1 accent-orange-400" type="range" min="0.004" max="0.08" step="0.002"
           value={size} onChange={e => setSize(Number(e.target.value))} />
         <span className="w-10 text-right tabular-nums">{Math.round(size * 1200)}px</span>
       </label>
-      <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
-        <button key={c} aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); setEyedropper(false); }}
-          style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
-          className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
-      <div className="grid grid-cols-9 gap-1">
-        {STAMPS.map(em => (
-          <button key={em} type="button" onClick={() => { setStamp(st => st === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); }}
-            className={tool(stamp === em)}>{em}</button>))}
-        {[['pen', '🖊️'], ['spray', '💨'], ['marker', '🖍️']].map(([bt, ic]) => (
-          <button key={bt} type="button" onClick={() => { setBrushType(bt); setFillMode(false); setStamp(null); setEraser(false); setEyedropper(false); }}
-            className={tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === bt)}>{ic}</button>))}
-        <button type="button" onClick={() => { setEyedropper(v => !v); setFillMode(false); setStamp(null); setEraser(false); }}
-          className={tool(eyedropper)} aria-label="Eyedropper">💧</button>
-      </div>
-      <div className="grid grid-cols-4 gap-1.5">
-        {[['free', '✏️'], ['line', '📏'], ['circle', '⭕'], ['box', '⬜']].map(([sh, ic]) => (
-          <button key={sh} type="button" onClick={() => { setShape(sh); setFillMode(false); setEraser(false); setStamp(null); }} className={tool(!fillMode && !eraser && !stamp && shape === sh)}>
-            {ic}
-          </button>))}
-        <button className={tool(fillMode)} onClick={() => { setFillMode(f => !f); setEraser(false); setStamp(null); }}>Fill</button>
-        <button className={tool(mirror)} onClick={() => setMirror(m => !m)}>🪞</button>
-        <button className={tool(eraser)} onClick={() => { setEraser(e => !e); setFillMode(false); setShape('free'); setStamp(null); }}>Eraser</button>
-        <button className={tool(false)} disabled={s.hintUsed} onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
-        <div className="grid grid-cols-3 gap-1">
-          <button aria-label="Undo last stroke" className={tool(false)} onClick={() => socket.emit('draw:undo')}>↩ Undo</button>
-          <button aria-label="Redo stroke" className={tool(false)} onClick={() => socket.emit('draw:redo')}>↪ Redo</button>
-          <button aria-label="Clear canvas" className={tool(false)} onClick={() => {
-            if (window.confirm('Clear the whole drawing?')) socket.emit('draw:clear');
-          }}>🗑 Clear</button>
+      <section aria-label="Drawing colors" className="space-y-1">
+        <p className="px-1 text-xs font-extrabold uppercase tracking-wide text-white/60">Colors</p>
+        <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
+          <button key={c} type="button" aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); setEyedropper(false); }}
+            style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
+            className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+      </section>
+      <section aria-label="Drawing tools" className="space-y-1.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs font-extrabold uppercase tracking-wide text-white/60">Tools</span>
+          <button type="button" aria-expanded={showAdvancedTools} aria-controls="advanced-drawing-tools"
+            onClick={() => setShowAdvancedTools(open => !open)}
+            className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-bold text-orange-200">
+            {showAdvancedTools ? 'Hide advanced tools ▲' : 'Advanced tools ▾'}
+          </button>
         </div>
-      </div>
+        <div className="grid grid-cols-5 gap-1.5">
+          <button type="button" aria-label="Pencil" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free'}
+            onClick={() => { setBrushType('pen'); setShape('free'); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); }}
+            className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free')} h-auto min-h-11 gap-0.5 py-1`}>
+            <span>✏️</span><span className="text-[10px]">Pencil</span>
+          </button>
+          <button type="button" aria-label="Eraser" aria-pressed={eraser}
+            onClick={() => { setEraser(value => !value); setFillMode(false); setShape('free'); setStamp(null); setEyedropper(false); setBrushType('pen'); }}
+            className={`${tool(eraser)} h-auto min-h-11 gap-0.5 py-1`}>
+            <span>🧽</span><span className="text-[10px]">Eraser</span>
+          </button>
+          <button type="button" aria-label="Undo last stroke" onClick={() => socket.emit('draw:undo')}
+            className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
+            <span>↩</span><span className="text-[10px]">Undo</span>
+          </button>
+          <button type="button" aria-label="Redo stroke" onClick={() => socket.emit('draw:redo')}
+            className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
+            <span>↪</span><span className="text-[10px]">Redo</span>
+          </button>
+          <button type="button" aria-label="Clear canvas" onClick={() => {
+            if (window.confirm('Clear the whole drawing?')) socket.emit('draw:clear');
+          }} className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
+            <span>🗑</span><span className="text-[10px]">Clear</span>
+          </button>
+        </div>
+        {showAdvancedTools && (
+          <div id="advanced-drawing-tools" className="space-y-2 rounded-2xl border border-white/10 bg-black/25 p-2">
+            <div>
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Brush styles</p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[['pen', '🖊️ Pencil'], ['spray', '💨 Spray'], ['marker', '🖍️ Marker']].map(([bt, label]) => (
+                  <button key={bt} type="button" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === bt}
+                    onClick={() => { setBrushType(bt); setFillMode(false); setStamp(null); setEraser(false); setEyedropper(false); }}
+                    className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === bt)} px-1 text-xs`}>{label}</button>))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Shapes</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[['free', '✏️ Freehand'], ['line', '📏 Line'], ['circle', '⭕ Circle'], ['box', '⬜ Box']].map(([sh, label]) => (
+                  <button key={sh} type="button" aria-pressed={!fillMode && !eraser && !stamp && shape === sh}
+                    onClick={() => { setShape(sh); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); }}
+                    className={`${tool(!fillMode && !eraser && !stamp && shape === sh)} px-1 text-[10px]`}>{label}</button>))}
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              <button type="button" aria-pressed={fillMode} className={`${tool(fillMode)} px-1 text-xs`}
+                onClick={() => { setFillMode(value => !value); setEraser(false); setStamp(null); setEyedropper(false); }}>🪣 Fill</button>
+              <button type="button" aria-pressed={mirror} className={`${tool(mirror)} px-1 text-xs`}
+                onClick={() => setMirror(value => !value)}>🪞 Mirror</button>
+              <button type="button" aria-label="Eyedropper" aria-pressed={eyedropper} className={tool(eyedropper)}
+                onClick={() => { setEyedropper(value => !value); setFillMode(false); setStamp(null); setEraser(false); }}>💧</button>
+              <button type="button" aria-label="Reveal a hint" disabled={s.hintUsed} className={`${tool(false)} px-1 text-xs disabled:opacity-40`}
+                onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
+            </div>
+            <div>
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Stamps</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {STAMPS.map(em => (
+                  <button key={em} type="button" aria-label={`Stamp ${em}`} aria-pressed={stamp === em}
+                    onClick={() => { setStamp(value => value === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); }}
+                    className={tool(stamp === em)}>{em}</button>))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
     </div>);
   }
   else body = (
@@ -621,6 +816,11 @@ export default function MobileController({ initialCode }) {
           </p>
         )}
         <p className="font-mono text-3xl whitespace-pre-wrap tracking-[.25em]">{s.blanks}</p>
+          {s.hints?.length > 0 && (
+            <p className="text-xs font-bold text-amber-200">
+              💡 Hint: {s.hints.map(hint => `letter ${hint.position} is ${hint.letter}`).join(' · ')}
+            </p>
+          )}
       </div>
       {s.correct.length > 0 && (
         <div role="status" className="pop-in rounded-2xl border border-emerald-300/30 bg-emerald-500/15 px-3 py-2 text-sm font-extrabold text-emerald-100">
@@ -629,12 +829,19 @@ export default function MobileController({ initialCode }) {
             : `🔥 ${s.correct.length} players guessed correctly!`}
         </div>
       )}
-      <ul aria-label="Your guesses" className="flex-1 min-h-0 overflow-y-auto flex flex-col-reverse gap-1.5 items-center">
-        {!mine.length && <li className="text-white/50 my-auto">Your guesses show up here.</li>}
+      <ul aria-label="Room guesses and messages" className="flex-1 min-h-0 overflow-y-auto flex flex-col-reverse gap-1.5 items-center">
+        {!mine.length && !s.feed.length && <li className="text-white/50 my-auto">Your guesses show up here.</li>}
         {[...mine].reverse().map((g, i) => (
           <li key={mine.length - i} className={`rounded-full px-4 py-1 border text-lg max-w-full truncate ${g.status === 'correct'
             ? 'bg-emerald-500 border-emerald-300' : g.status === 'close' ? 'bg-amber-400/20 border-amber-300 text-amber-200' : 'bg-white/10 border-white/15'}`}>
             {g.t}{g.status === 'close' && '  (close)'}</li>))}
+        {[...s.feed].reverse().map(f => (
+          <li key={f.key} className={`max-w-full truncate rounded-xl border px-3 py-1 text-sm ${f.ok
+            ? 'border-emerald-300/30 bg-emerald-500/15 text-emerald-100'
+            : 'border-white/10 bg-white/5 text-white/75'}`}>
+            {f.ok ? `🎉 ${f.name} guessed it! +${f.points}` : <><b>{f.name}:</b> {f.text}</>}
+          </li>
+        ))}
       </ul>
       <div role="status" className="h-8 flex items-center justify-center gap-2">
         {toast && <span className={`px-4 py-1 rounded-full text-lg font-extrabold ${toast.kind === 'ok' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-black'}`}>{toast.text}</span>}
@@ -676,12 +883,20 @@ export default function MobileController({ initialCode }) {
             className="w-9 h-9 rounded-full bg-white/10 border border-white/15 text-lg active:scale-90 transition">
             {em}
           </button>))}
+        <button type="button" aria-expanded={showMoreReactions} onClick={() => setShowMoreReactions(open => !open)}
+          className="rounded-full border border-white/15 bg-white/10 px-3 text-xs font-bold">
+          {showMoreReactions ? 'Less' : 'More'}
+        </button>
+      </div>
+      {showMoreReactions && (
+        <div className="flex gap-1.5 justify-center">
         {[['drum', '🥁'], ['rimshot', '😂'], ['buzzer', '🚨']].map(([k, ic]) => (
           <button key={k} type="button" onClick={() => socket.emit('taunt', { kind: k })}
             className="w-9 h-9 rounded-full bg-orange-500/20 border border-orange-400/40 text-lg active:scale-90 transition">
             {ic}
           </button>))}
-      </div>
+        </div>
+      )}
       {me?.guessed ? (
         <p className="rounded-2xl bg-emerald-600 p-4 text-2xl font-bold flex items-center justify-center gap-2 text-white"><CheckIcon className="w-7" /> You guessed it!</p>
       ) : (
@@ -708,10 +923,21 @@ export default function MobileController({ initialCode }) {
           )}
         </span>
         <span className="shrink-0 flex items-center gap-1.5">
+          <span aria-label={socketConnected ? 'Connected' : 'Reconnecting'} title={socketConnected ? 'Connected' : 'Reconnecting'}
+            className={`h-2.5 w-2.5 rounded-full ${socketConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
           {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-extrabold">🔥 2X</span>}
           {['DRAWING', 'WORD_SELECTION'].includes(s.phase) && `${secs}s  |  `}{me?.score} pts
         </span>
       </header>
+      {['DRAWING', 'WORD_SELECTION'].includes(s.phase) && (
+        <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-white/10" role="progressbar"
+          aria-label="Time remaining" aria-valuemin={0} aria-valuemax={s.phase === 'WORD_SELECTION' ? 12 : s.suddenDeath ? 20 : s.blitz ? 30 : 60}
+          aria-valuenow={secs}>
+          <div className={`h-full transition-[width] duration-300 ${secs <= 10 ? 'bg-rose-500' : secs <= 20 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+            style={{ width: `${Math.min(100, Math.max(0, secs / (s.phase === 'WORD_SELECTION' ? 12 : s.suddenDeath ? 20 : s.blitz ? 30 : 60) * 100))}%` }} />
+        </div>
+      )}
+      {!socketConnected && <p role="status" className="rounded-lg bg-amber-500/20 px-3 py-1 text-center text-xs font-bold text-amber-200">Reconnecting…</p>}
       {body}
     </main>);
 }
