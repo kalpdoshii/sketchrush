@@ -528,7 +528,7 @@ io.on('connection', socket => {
   on('game:start', ({ rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }) => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2
-      || online(r).some(player => !player.isBot && !player.ready)) return;
+      || online(r).some(player => !player.isBot && player.id !== r.hostId && !player.ready)) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
     r.categories = Array.isArray(categories) ? [...new Set(categories.filter(category => Object.hasOwn(WORD_CATEGORIES, category)))].slice(0, 4) : [];
     r.chaos = Boolean(chaos);

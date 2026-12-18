@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot, Check, Circle, Copy, Download, Eraser, Flag, FlipHorizontal2, Flame,
-  Highlighter, Lightbulb, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
-  Redo2, Rocket, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square,
+  Bot, Check, CheckCircle2, Circle, Clock, Copy, Download, Eraser, Eye, Flag, FlipHorizontal2, Flame,
+  Gamepad2, Highlighter, KeyRound, Lightbulb, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
+  Redo2, Rocket, Send, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square,
   Timer, Trash2, Trophy, Undo2, Users, Zap,
 } from 'lucide-react';
 import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
@@ -167,39 +167,70 @@ export default function MobileController({ initialCode }) {
   };
 
   if (!s) return (
-    <form onSubmit={join} className="h-dvh overflow-y-auto flex flex-col justify-center gap-3 p-5">
-      <h1 className="text-5xl font-extrabold">SketchRush</h1>
-      {stats.games > 0 && (
-        <p className="text-xs font-bold text-orange-200/80 bg-white/10 border border-white/15 rounded-full px-3 py-1 self-start">
-          🏆 {stats.wins} Wins · 🎮 {stats.games} Games · ⭐ Best {stats.best}
-        </p>
-      )}
-      <input className="field uppercase" aria-label="Room code" placeholder="Enter 4-letter room code" maxLength={4} value={code}
-        onChange={e => setCode(e.target.value.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase())} />
-      <input className="field" aria-label="Your name" placeholder="Your name" maxLength={14} value={name} onChange={e => setName(e.target.value)} />
-      <label className="flex items-center gap-2 text-sm text-white/75">
-        <input type="checkbox" checked={spectate} onChange={e => setSpectate(e.target.checked)} className="accent-orange-400" />
-        Join as a spectator (watch and react)
-      </label>
-      <p className="text-white/70 -mb-1">Choose your character</p>
-      <div className="grid grid-cols-4 gap-x-2 gap-y-3 py-1">
-        {Array.from({ length: AVATAR_COUNT }, (_, i) => (
-          <button type="button" key={i} aria-label={`Character ${i + 1}`} aria-pressed={avatar === i} disabled={taken.includes(i)}
-            onClick={() => setAvatar(i)}
-            className={`mx-auto w-full max-w-16 aspect-square rounded-full transition ${avatar === i
-              ? 'ring-4 ring-orange-400 shadow-[0_0_22px_rgba(251,146,60,.9)] scale-105' : 'opacity-85'} ${taken.includes(i) ? 'opacity-20' : ''}`}>
-            <Avatar id={i} className="w-full h-full" />
-          </button>))}
-      </div>
-      <button className="btn text-xl" disabled={code.length !== 4 || !name.trim()}>{spectate ? 'Join as spectator' : 'Join game'}</button>
-      <p role="alert" className="text-amber-300 min-h-6">{error}</p>
-    </form>);
+    <div className="h-dvh overflow-y-auto flex flex-col justify-center p-4">
+      <form onSubmit={join} className="glass mx-auto w-full max-w-md p-5 flex flex-col gap-3.5">
+        <div className="text-center space-y-1">
+          <div className="inline-flex items-center justify-center gap-2">
+            <Palette className="h-8 w-8 text-orange-400" />
+            <h1 className="text-4xl font-extrabold bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">SketchRush</h1>
+          </div>
+          {stats.games > 0 && (
+            <div className="flex justify-center">
+              <p className="inline-flex items-center gap-2 text-xs font-bold text-orange-200/90 bg-white/8 border border-white/15 rounded-full px-3 py-1">
+                <Trophy className="h-3.5 w-3.5 text-amber-300" /> {stats.wins} Wins
+                <span className="opacity-40">·</span>
+                <Gamepad2 className="h-3.5 w-3.5 text-orange-300" /> {stats.games} Games
+                <span className="opacity-40">·</span>
+                Best {stats.best}
+              </p>
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-5 gap-2">
+          <div className="col-span-2 relative">
+            <KeyRound className="h-4 w-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input className="field w-full pl-9 text-center uppercase tracking-widest text-base" aria-label="Room code" placeholder="CODE" maxLength={4} value={code}
+              onChange={e => setCode(e.target.value.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase())} />
+          </div>
+          <input className="field col-span-3 text-base" aria-label="Your name" placeholder="Your nickname" maxLength={14} value={name} onChange={e => setName(e.target.value)} />
+        </div>
+        <label className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-white/80 cursor-pointer">
+          <span className="flex items-center gap-2 font-bold"><Eye className="h-4 w-4 text-amber-300" /> Join as spectator</span>
+          <input type="checkbox" checked={spectate} onChange={e => setSpectate(e.target.checked)} className="h-4 w-4 accent-orange-400" />
+        </label>
+        <div>
+          <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-white/55">Choose your character</p>
+          <div className="grid grid-cols-4 gap-2.5">
+            {Array.from({ length: AVATAR_COUNT }, (_, i) => (
+              <button type="button" key={i} aria-label={`Character ${i + 1}`} aria-pressed={avatar === i} disabled={taken.includes(i)}
+                onClick={() => { navigator.vibrate?.(10); setAvatar(i); }}
+                className={`mx-auto w-full max-w-14 aspect-square rounded-full transition ${avatar === i
+                  ? 'ring-3 ring-orange-400 shadow-[0_0_20px_rgba(251,146,60,.85)] scale-105' : 'opacity-80 hover:opacity-100'} ${taken.includes(i) ? 'opacity-20' : ''}`}>
+                <Avatar id={i} className="w-full h-full" />
+              </button>))}
+          </div>
+        </div>
+        <button className="btn flex items-center justify-center gap-2 py-3 text-lg" disabled={code.length !== 4 || !name.trim()}>
+          <Rocket className="h-5 w-5" />
+          {spectate ? 'Watch as Spectator' : 'Join Game'}
+        </button>
+        {error && <p role="alert" className="rounded-xl bg-rose-500/20 border border-rose-400/30 px-3 py-2 text-center text-xs font-bold text-rose-200">{error}</p>}
+      </form>
+    </div>);
 
   const me = s.players.find(p => p.id === s.you);
   const host = s.hostId === s.you, drawing = s.drawerId === s.you || s.coDrawerId === s.you;
   const drawer = s.players.find(p => p.id === s.drawerId);
   const count = s.players.filter(p => p.online).length;
-  const allReady = s.players.filter(p => p.online && !p.isBot).every(p => p.ready);
+  const allReady = s.players.filter(p => p.online && !p.isBot && p.id !== s.hostId).every(p => p.ready);
+  const toggleReady = () => {
+    if (!socket.connected) return setError('Reconnecting to server…');
+    navigator.vibrate?.(12);
+    socket.emit('player:ready', { ready: !me?.ready }, res => {
+      if (res?.error) setError(res.error);
+      else setError('');
+    });
+  };
   const activeMode = relayMode ? 'relay' : teamMode ? 'team' : chaos ? 'chaos' : speedMode ? 'speed' : 'classic';
   const modeDetails = {
     classic: ['🎨 Classic', 'Draw and guess. Simple, speedy party fun.'],
@@ -223,23 +254,25 @@ export default function MobileController({ initialCode }) {
     setOneLineMode(false);
   };
   const lobbyRoster = (
-    <section className="rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
+    <section className="glass p-3 text-left">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="font-extrabold">Players <span className="text-orange-200">{count}/{s.maxPlayers}</span></h3>
-        <span className="text-xs text-white/60">{count < 2 ? 'Waiting for players…' : `${s.players.filter(p => p.online && (p.ready || p.isBot)).length} ready`}</span>
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-white/70">Players <span className="text-orange-300">{count}/{s.maxPlayers}</span></h3>
+        <span className="text-xs font-bold text-white/55">{count < 2 ? 'Need 2+ players' : `${s.players.filter(p => p.online && (p.ready || p.isBot || p.id === s.hostId)).length} ready`}</span>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        {s.players.map(p => (
-          <div key={p.id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 ${p.online ? 'border-white/10 bg-white/5' : 'border-white/5 bg-black/20 opacity-50'}`}>
-            <Avatar id={p.avatar} className="h-9 w-9" />
-            <span className="min-w-0 flex-1 truncate text-sm font-bold">{p.name}</span>
-            {p.id === s.hostId && <CrownIcon className="h-4 w-4 shrink-0" />}
-            <span className={`shrink-0 text-[11px] font-extrabold ${!p.online ? 'text-rose-300' : p.ready || p.isBot ? 'text-emerald-300' : 'text-white/60'}`}>
-              {!p.online ? 'Disconnected' : p.ready || p.isBot ? '🟢 Ready' : 'Not ready'}
-            </span>
-          </div>
-        ))}
-        {count < s.maxPlayers && <div className="col-span-2 animate-pulse py-1 text-center text-xs text-white/40">✨ Waiting for more players to join</div>}
+      <div className="grid grid-cols-2 gap-1.5">
+        {s.players.map(p => {
+          const isReady = p.ready || p.isBot || p.id === s.hostId;
+          return (
+            <div key={p.id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 ${p.online ? 'border-white/10 bg-white/6' : 'border-white/5 bg-black/20 opacity-50'}`}>
+              <Avatar id={p.avatar} className="h-8 w-8" />
+              <span className="min-w-0 flex-1 truncate text-xs font-bold">{p.name}</span>
+              {p.id === s.hostId && <CrownIcon className="h-3.5 w-3.5 shrink-0" />}
+              <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${!p.online ? 'bg-rose-500/20 text-rose-300' : isReady ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
+                {!p.online ? 'OFF' : isReady ? 'READY' : 'WAIT'}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -348,192 +381,227 @@ export default function MobileController({ initialCode }) {
     </div>
   );
   else if (s.phase === 'WAITING') body = host ? (
-    <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-1">
-      <div className="glass p-3 space-y-2.5 text-left">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Avatar id={me?.avatar} className="w-10 h-10 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-base font-extrabold leading-tight truncate">You’re the Host! · Players {count}/{s.maxPlayers}</h2>
-              <p className={`text-xs font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-white/60'}`}>
-                {allReady && count >= 2 ? '🎉 Everyone is ready!' : 'Waiting for every player to be ready.'}
-              </p>
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 pb-1">
+        <div className="rounded-3xl border border-indigo-300/20 bg-linear-to-b from-[#2a214c]/90 to-[#1c1538]/90 p-3.5 shadow-xl">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Avatar id={me?.avatar} className="w-11 h-11 shrink-0 ring-2 ring-amber-300 shadow-[0_0_14px_rgba(251,191,36,.45)]" />
+              <div className="min-w-0 text-left">
+                <p className="text-base font-extrabold leading-tight truncate text-white">{me?.name}</p>
+                <p className="flex items-center gap-1 text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
+                  Host <CrownIcon className="w-3.5 h-3.5 inline" />
+                </p>
+              </div>
             </div>
+            <button type="button" onClick={copyRoomCode}
+              className="shrink-0 flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-amber-200 shadow-inner transition active:scale-95">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              <span>{me?.score ?? 0} pts</span>
+            </button>
           </div>
-          <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
-            className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
-            {me?.ready ? '✓ Ready' : '⌛ Ready?'}
-          </button>
+          <p className="pt-2 text-center text-[11px] font-bold uppercase tracking-[.18em] text-indigo-200/70">
+            Room: {s.code} · Host Lobby
+          </p>
         </div>
 
-        <div>
-          <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wide text-white/55">Rounds</p>
-          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-black/30 p-1 border border-white/10">
+        <div className="text-left">
+          <p className="mb-1.5 flex items-center gap-1.5 px-1 text-xs font-extrabold uppercase tracking-wider text-indigo-100/80">
+            <Timer className="h-3.5 w-3.5 text-indigo-300" /> Rounds
+          </p>
+          <div className="grid grid-cols-3 gap-2">
             {[1, 2, 3].map(n => (
-              <button key={n} type="button" onClick={() => setRounds(n)}
-                className={`rounded-xl py-1.5 text-xs font-extrabold transition ${rounds === n ? 'bg-white/20 text-white shadow' : 'text-white/60 hover:text-white'}`}>
+              <button key={n} type="button" onClick={() => { navigator.vibrate?.(10); setRounds(n); }}
+                className={`rounded-2xl border py-2 text-sm font-extrabold transition active:scale-95 ${rounds === n
+                  ? 'border-amber-300 bg-linear-to-b from-amber-400 to-orange-500 text-white shadow-[0_0_20px_rgba(251,146,60,.55)]'
+                  : 'border-indigo-300/20 bg-[#251d47]/80 text-indigo-100/80 hover:bg-[#2f2559]'}`}>
                 {n} {n === 1 ? 'Round' : 'Rounds'}
               </button>
             ))}
           </div>
         </div>
 
-        <div>
-          <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wide text-white/55">Game Mode</p>
-          <div className="flex flex-wrap gap-1.5">
+        <section className="rounded-3xl border border-indigo-300/20 bg-[#1a1335]/85 p-3 space-y-2.5 text-left shadow-xl">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-indigo-100/85">
+              <Gamepad2 className="h-4 w-4 text-indigo-300" /> Game Mode
+            </span>
+            <button type="button" onClick={() => setShowModes(v => !v)}
+              className="rounded-full border border-indigo-300/25 bg-indigo-500/20 px-3 py-1 text-[11px] font-extrabold text-indigo-200 transition hover:bg-indigo-500/30">
+              {showModes ? 'Close ▲' : 'Customize ▾'}
+            </button>
+          </div>
+
+          <div className="space-y-2">
             {[
-              ['classic', 'Classic', Palette],
-              ['chaos', 'Party Chaos', Flame],
-              ['team', 'Team Co-Op', Users],
-              ['relay', 'Relay', Zap],
-              ['speed', 'Speed', Timer],
-            ].map(([mode, label, Icon]) => (
-              <button key={mode} type="button" onClick={() => selectPreset(mode)} aria-pressed={activeMode === mode}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold transition ${activeMode === mode ? `${GLOW} bg-orange-500/25 text-orange-100` : 'border-white/15 bg-white/8 text-white/75'}`}>
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
+              ['classic', 'Classic', 'Draw and guess. Simple, speedy party fun.', 'POPULAR', '🎨',
+                'border-amber-400/75 bg-linear-to-r from-amber-500/30 via-amber-700/20 to-amber-950/30 shadow-[0_0_18px_rgba(245,158,11,.22)]',
+                'border-amber-300/50 bg-amber-400/20 text-amber-200'],
+              ['speed', 'Speed Mode', 'Race the 25-second timer for fast, chaotic rounds.', '25s TIMER', '⚡',
+                'border-orange-400/60 bg-linear-to-r from-orange-500/25 via-orange-800/20 to-stone-950/30',
+                'border-orange-300/45 bg-orange-500/20 text-orange-200'],
+              ['chaos', 'Party Chaos', 'Random twists and undercover clues keep each round unpredictable.', 'WILD', '🔥',
+                'border-rose-400/60 bg-linear-to-r from-rose-500/25 via-fuchsia-900/20 to-purple-950/30',
+                'border-rose-300/45 bg-rose-500/20 text-rose-200'],
+              ['team', 'Team Co-Op', 'Draw together and help your team guess the word.', 'CO-OP', '🤝',
+                'border-cyan-400/60 bg-linear-to-r from-cyan-500/25 via-teal-900/20 to-slate-950/30',
+                'border-cyan-300/45 bg-cyan-500/20 text-cyan-200'],
+              ['relay', 'Relay', 'Pass drawings around and see how the story changes.', 'PASS & DRAW', '🎭',
+                'border-violet-400/60 bg-linear-to-r from-violet-500/25 via-indigo-900/20 to-slate-950/30',
+                'border-violet-300/45 bg-violet-500/20 text-violet-200'],
+            ].map(([mode, label, desc, badge, icon, cardTone, badgeTone]) => {
+              const on = activeMode === mode;
+              return (
+                <button key={mode} type="button" onClick={() => { navigator.vibrate?.(10); selectPreset(mode); }} aria-pressed={on}
+                  className={`w-full flex items-center gap-3 rounded-2xl border p-2.5 text-left transition active:scale-[.98] ${cardTone} ${on ? 'ring-2 ring-white/80 brightness-110 shadow-lg' : 'opacity-80 hover:opacity-100'}`}>
+                  <span className="text-2xl leading-none shrink-0 drop-shadow">{icon}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-extrabold text-white leading-tight">{label}</span>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-extrabold tracking-wider ${badgeTone}`}>{badge}</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-white/75 leading-snug">{desc}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <p className="mt-1.5 text-xs text-white/65">{modeDetails[activeMode][1]}</p>
-        </div>
 
-        <div className="flex gap-2 pt-0.5">
-          <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-white/20 bg-white/10 px-3 py-2.5 text-xs font-extrabold disabled:opacity-40">
-            <Bot className="h-4 w-4" /> +Bot
-          </button>
-          <button type="button" className="btn flex-1 py-2.5 text-lg tracking-wide uppercase" disabled={count < 2 || !allReady}
-            onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
-            Start Game
-          </button>
-        </div>
-      </div>
-
-      {lobbyRoster}
-      <div className="flex gap-2">
-        <button type="button" onClick={copyRoomCode} className="glass flex flex-1 items-center justify-center gap-1.5 py-2 text-xs font-extrabold">
-          {codeCopied ? <><Check className="h-3.5 w-3.5 text-emerald-300" /> Copied!</> : <><Copy className="h-3.5 w-3.5" /> Copy {s.code}</>}
-        </button>
-        <button type="button" onClick={() => setShowModes(v => !v)}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-xs font-bold text-white/80">
-          <SlidersHorizontal className="h-3.5 w-3.5" /> {showModes ? 'Hide Custom' : 'Customize'}
-        </button>
-      </div>
-      {showModes && (
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-1.5">
-          <button type="button" onClick={() => setChaos(c => !c)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${chaos ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            ⚡ Chaos: {chaos ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setTeamMode(t => !t)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${teamMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            ⚔️ Teams: {teamMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setCoopMode(c => !c)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${coopMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🤝 Co-Op: {coopMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setRelayMode(r => !r)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${relayMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🎭 Relay: {relayMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setSpyMode(s => !s)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${spyMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🕵️ Spy: {spyMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setInkMode(v => !v)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${inkMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🖋️ Ink Limit: {inkMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setFogMode(v => !v)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${fogMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🌫️ Fog: {fogMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setNoBlanksMode(v => !v)}
-            className={`rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${noBlanksMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            🙈 No Blanks: {noBlanksMode ? 'ON' : 'OFF'}
-          </button>
-          <button type="button" onClick={() => setOneLineMode(v => !v)}
-            className={`col-span-2 rounded-2xl border py-1.5 px-2 text-xs font-bold transition ${oneLineMode ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-            〰️ One-Line Challenge: {oneLineMode ? 'ON' : 'OFF'}
-          </button>
-          </div>
-          <section className="rounded-xl border border-white/10 bg-black/20 p-2 text-left">
-            <p className="mb-1 text-xs font-extrabold text-orange-200">🗂️ Word categories <span className="font-normal text-white/50">(choose up to 4)</span></p>
-            <div className="grid grid-cols-2 gap-1">
-              {WORD_CATEGORIES.map(category => (
-                <label key={category} className="flex items-center gap-2 rounded-lg bg-white/5 px-2 py-1 text-xs">
-                  <input type="checkbox" checked={categories.includes(category)} disabled={!categories.includes(category) && categories.length >= 4}
-                    onChange={e => setCategories(current => e.target.checked
-                      ? [...current, category]
-                      : current.filter(value => value !== category))}
-                    className="accent-orange-400" />
-                  {category}
-                </label>
-              ))}
+          {showModes && (
+            <div className="space-y-2.5 pt-2 border-t border-white/10">
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  ['Chaos', chaos, () => setChaos(c => !c)],
+                  ['Teams', teamMode, () => setTeamMode(t => !t)],
+                  ['Co-Op', coopMode, () => setCoopMode(c => !c)],
+                  ['Relay', relayMode, () => setRelayMode(r => !r)],
+                  ['Spy', spyMode, () => setSpyMode(sp => !sp)],
+                  ['Ink Limit', inkMode, () => setInkMode(v => !v)],
+                  ['Fog', fogMode, () => setFogMode(v => !v)],
+                  ['No Blanks', noBlanksMode, () => setNoBlanksMode(v => !v)],
+                  ['One-Line', oneLineMode, () => setOneLineMode(v => !v)],
+                ].map(([label, on, toggle]) => (
+                  <button key={label} type="button" onClick={() => { navigator.vibrate?.(8); toggle(); }}
+                    className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-bold transition ${label === 'One-Line' ? 'col-span-2' : ''} ${on
+                      ? 'border-orange-400/60 bg-orange-500/20 text-orange-100'
+                      : 'border-white/10 bg-black/25 text-white/65'}`}>
+                    <span>{label}</span>
+                    <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${on ? 'bg-orange-400 text-black' : 'bg-white/10 text-white/50'}`}>
+                      {on ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/25 p-2.5">
+                <p className="mb-1.5 text-[11px] font-extrabold text-orange-200">Word Categories <span className="font-normal text-white/50">(max 4)</span></p>
+                <div className="flex flex-wrap gap-1.5">
+                  {WORD_CATEGORIES.map(category => {
+                    const selected = categories.includes(category);
+                    const disabled = !selected && categories.length >= 4;
+                    return (
+                      <button key={category} type="button" disabled={disabled}
+                        onClick={() => setCategories(cur => selected ? cur.filter(v => v !== category) : [...cur, category])}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-35 ${selected
+                          ? 'border-orange-400 bg-orange-500/25 text-orange-100'
+                          : 'border-white/10 bg-white/5 text-white/70'}`}>
+                        {category}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-            <p className="mt-1 text-[10px] text-white/50">{categories.length ? `Selected: ${categories.join(', ')}` : 'Mixed words from every category'}</p>
-          </section>
-        </div>
-      )}
-      {s.customCount >= 3 && (
-        <button type="button" onClick={() => setCustomOnly(v => !v)}
-          className={`w-full rounded-2xl border py-1.5 px-3 text-xs font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
-          📝 Words: {customOnly ? 'Custom Only' : 'Mixed (Built-in + Custom)'}
-        </button>
-      )}
-      {graffiti ? (
-        <div className="space-y-1.5">
-          <DrawingCanvas className="w-full max-w-[30dvh] mx-auto" brush={{ color, size: SIZES[1] }} />
-          <div className="flex justify-center gap-1.5">
-            {COLORS.slice(0, 6).map(c => (
-              <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
-                className={`w-6 h-6 rounded-full border ${color === c ? GLOW : 'border-white/30'}`} />))}
-            <button type="button" onClick={() => socket.emit('draw:clear')} className="px-2 rounded-lg bg-white/10 text-xs font-bold">Clear</button>
-            <button type="button" onClick={() => setGraffiti(false)} className="px-2 rounded-lg bg-white/10 text-xs font-bold">Done</button>
+          )}
+        </section>
+
+        {lobbyRoster}
+
+        {s.customCount >= 3 && (
+          <button type="button" onClick={() => setCustomOnly(v => !v)}
+            className={`w-full rounded-2xl border py-2 px-3 text-xs font-bold transition ${customOnly ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            Words: {customOnly ? 'Custom Only' : 'Mixed (Built-in + Custom)'}
+          </button>
+        )}
+
+        {graffiti ? (
+          <div className="glass p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300"><Palette className="h-4 w-4" /> TV Lobby Wall</span>
+              <button type="button" onClick={() => setGraffiti(false)} className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold">Done</button>
+            </div>
+            <DrawingCanvas className="w-full max-w-[30dvh] mx-auto" brush={{ color, size: SIZES[1] }} />
+            <div className="flex justify-center gap-1.5">
+              {COLORS.slice(0, 6).map(c => (
+                <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
+                  className={`w-6 h-6 rounded-full border ${color === c ? GLOW : 'border-white/30'}`} />))}
+              <button type="button" onClick={() => socket.emit('draw:clear')} className="px-2 rounded-lg bg-white/10 text-xs font-bold">Clear</button>
+            </div>
           </div>
+        ) : (
+          <button type="button" onClick={() => setGraffiti(true)} className="glass flex w-full items-center justify-center gap-2 py-2.5 px-3 text-xs font-bold text-emerald-200">
+            <Palette className="h-4 w-4" /> Doodle on TV Lobby Wall
+          </button>
+        )}
+        {secretWordBox}
+        {inviteBtn}
+      </div>
+
+      <div className="shrink-0 space-y-1.5 pt-0.5">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => { navigator.vibrate?.(10); socket.emit('bot:add'); }} disabled={count >= s.maxPlayers}
+            className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-indigo-300/35 bg-linear-to-b from-indigo-500 to-purple-600 px-4 py-3 text-sm font-extrabold text-white shadow-lg disabled:opacity-40 active:scale-95">
+            <Bot className="h-4 w-4" /> + BOT
+          </button>
+          <button type="button"
+            className="flex-1 flex items-center justify-center gap-2 rounded-2xl border border-orange-300/40 bg-linear-to-r from-orange-400 via-orange-500 to-rose-500 py-3 text-base font-extrabold tracking-wide uppercase text-white shadow-[0_6px_22px_rgba(249,115,22,.45)] disabled:opacity-40 disabled:shadow-none active:scale-[.98] transition"
+            disabled={count < 2 || !allReady}
+            onClick={() => { navigator.vibrate?.(20); relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
+            <Rocket className="h-4 w-4" /> Start Game
+          </button>
         </div>
-      ) : (
-        <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-emerald-200">
-          🎨 Doodle on TV Lobby Wall
-        </button>
-      )}
-      {secretWordBox}
-      {inviteBtn}
-      <button type="button" onClick={() => setShowHelp(h => !h)} className="text-xs text-white/60 underline">
-        {showHelp ? 'Hide Rules' : '❓ How Modes Work'}
-      </button>
-      {showHelp && (
-        <p className="text-[11px] text-left bg-black/35 border border-white/10 rounded-2xl p-2.5 text-white/75 leading-relaxed">
-          <b>⚡ Chaos:</b> Spend 50 pts to prank the drawer. <b>🕵️ Spy:</b> 1 player gets a decoy word. <b>🤝 Co-Op:</b> 2 drawers share 1 canvas. <b>🎭 Relay:</b> Draw → rotate → guess! <b>🖋️ Ink / 〰️ One-Line / 🌫️ Fog / 🙈 No Blanks:</b> Extra drawing twists.
+        <p className={`text-center text-[11px] font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-indigo-200/75'}`}>
+          {count < 2
+            ? `Invite a friend or tap + BOT · ${count}/${s.maxPlayers} joined`
+            : allReady
+              ? `All players ready! · ${count}/${s.maxPlayers} joined`
+              : `Waiting for every player to be ready · ${count}/${s.maxPlayers} joined`}
         </p>
-      )}
+      </div>
     </div>
   ) : (
-    <div className="m-auto w-full text-center space-y-3">
+    <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-1">
       {graffiti ? (
-        <div className="space-y-2">
-          <p className="text-sm font-bold text-emerald-200">🎨 TV Lobby Graffiti Wall</p>
+        <div className="glass p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300"><Palette className="h-4 w-4" /> TV Lobby Wall</span>
+            <button type="button" onClick={() => setGraffiti(false)} className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold">Done</button>
+          </div>
           <DrawingCanvas className="w-full max-w-[36dvh] mx-auto" brush={{ color, size: SIZES[1] }} />
           <div className="flex justify-center gap-1.5">
             {COLORS.slice(0, 6).map(c => (
               <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
                 className={`w-7 h-7 rounded-full border ${color === c ? GLOW : 'border-white/30'}`} />))}
-            <button type="button" onClick={() => setGraffiti(false)} className="px-3 rounded-xl bg-white/15 text-xs font-bold">Back</button>
+            <button type="button" onClick={() => socket.emit('draw:clear')} className="px-2.5 rounded-xl bg-white/10 text-xs font-bold">Clear</button>
           </div>
         </div>
       ) : (
         <>
-          {wait('You’re in!', 'Waiting for the host to start.')}
-          {lobbyRoster}
-          <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
-            className={`w-full rounded-2xl border py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
-            {me?.ready ? '✓ Ready — tap to change' : '⌛ Mark me Ready'}
+          <div className="glass p-4 flex items-center gap-3 text-left">
+            <Avatar id={me?.avatar} className="w-14 h-14 shrink-0 ring-2 ring-orange-400/60" />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-xl font-extrabold leading-tight">You’re in!</h2>
+              <p className="text-xs text-white/65">Waiting for the host to start the match.</p>
+            </div>
+          </div>
+          <button type="button" onClick={toggleReady}
+            className={`w-full flex items-center justify-center gap-2 rounded-2xl border py-3 text-base font-extrabold transition active:scale-[.98] ${me?.ready
+              ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200 shadow-[0_0_24px_rgba(16,185,129,.25)]'
+              : 'border-amber-400/60 bg-amber-500/20 text-amber-100 shadow-[0_0_24px_rgba(245,158,11,.2)]'}`}>
+            {me?.ready ? <><CheckCircle2 className="h-5 w-5 text-emerald-300" /> Ready! (Tap to undo)</> : <><Clock className="h-5 w-5 text-amber-300" /> Tap to Mark Ready</>}
           </button>
-          <button type="button" onClick={() => setGraffiti(true)} className="w-full rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-sm font-bold text-emerald-200">
-            🎨 Doodle on TV Lobby Wall
+          {lobbyRoster}
+          <button type="button" onClick={() => setGraffiti(true)} className="glass flex w-full items-center justify-center gap-2 py-2.5 px-3 text-sm font-bold text-emerald-200">
+            <Palette className="h-4 w-4" /> Doodle on TV Lobby Wall
           </button>
         </>
       )}
@@ -716,10 +784,10 @@ export default function MobileController({ initialCode }) {
       <div className="shrink-0 flex items-center justify-between gap-2">
         <p className="rounded-xl border border-white/15 bg-white/10 px-3 py-1 text-sm truncate">Draw: <b className="text-orange-200">{s.word}</b></p>
         <div className="flex gap-1 shrink-0">
-          {[['white', '⬜'], ['chalk', '🟩'], ['neon', '✨']].map(([t, ic]) => (
-            <button key={t} type="button" onClick={() => { playThemeSwitch(); socket.emit('draw:theme', { theme: t }); }}
-              className={`px-2 py-1 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
-              {ic}
+          {[['white', 'bg-white'], ['chalk', 'bg-[#163024]'], ['neon', 'bg-zinc-950 ring-1 ring-amber-400/70']].map(([t, dot]) => (
+            <button key={t} type="button" aria-label={`${t} canvas`} onClick={() => { playThemeSwitch(); socket.emit('draw:theme', { theme: t }); }}
+              className={`p-1.5 rounded-lg border flex items-center justify-center ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
+              <span className={`h-3.5 w-3.5 rounded-full border border-white/30 ${dot}`} />
             </button>))}
           <button type="button" title="Skip turn" aria-label="Skip turn" onClick={() => socket.emit('turn:skip')}
             className="px-2 py-1 rounded-lg text-xs font-bold border border-rose-400/40 bg-rose-500/20 text-rose-200 flex items-center">
@@ -986,8 +1054,8 @@ export default function MobileController({ initialCode }) {
         <p className="rounded-2xl bg-emerald-600 p-4 text-2xl font-bold flex items-center justify-center gap-2 text-white"><CheckIcon className="w-7" /> You guessed it!</p>
       ) : (
         <form onSubmit={guess} className="flex gap-2">
-          <input className="field flex-1" aria-label="Your guess" placeholder="Type your guess" autoComplete="off" maxLength={40} value={text} onChange={e => setText(e.target.value)} />
-          <button className="btn" disabled={!text.trim()}>Send</button>
+          <input className="field flex-1 text-base" aria-label="Your guess" placeholder="Type your guess..." autoComplete="off" maxLength={40} value={text} onChange={e => setText(e.target.value)} />
+          <button className="btn flex items-center justify-center px-4" aria-label="Send guess" disabled={!text.trim()}><Send className="h-5 w-5" /></button>
         </form>)}
     </div>);
 
@@ -1001,27 +1069,33 @@ export default function MobileController({ initialCode }) {
 
   return (
     <main className="h-dvh overflow-hidden flex flex-col p-3 gap-2 select-none">
-      <header className="glass flex items-center justify-between px-3 py-1.5 font-bold">
+      <header className="glass flex items-center justify-between px-3 py-2 font-bold">
         <span className="flex items-center gap-2 min-w-0">
           <button type="button" onClick={() => socket.emit('mood:set', { mood: MOODS[(MOODS.indexOf(me?.mood || '') + 1) % MOODS.length] })}
             className="relative shrink-0" aria-label="Cycle mood badge">
-            <Avatar id={me?.avatar} className="w-9 h-9" />
-            {me?.mood && <span className="absolute -bottom-1 -right-1 text-sm leading-none">{me.mood}</span>}
+            <Avatar id={me?.avatar} className="w-8 h-8" />
+            {me?.mood && <span className="absolute -bottom-1 -right-1 text-xs leading-none">{me.mood}</span>}
           </button>
-          <span className="truncate">{me?.name}</span>
+          <span className="truncate text-sm font-extrabold">{me?.name}</span>
           {s.teamMode && me?.team && (
-            <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${me.team === 'orange' ? 'bg-orange-500/30 text-orange-200' : 'bg-sky-500/30 text-sky-200'}`}>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${me.team === 'orange' ? 'bg-orange-500/30 text-orange-200' : 'bg-sky-500/30 text-sky-200'}`}>
               {me.team === 'orange' ? '🔥' : '❄️'}
             </span>
           )}
         </span>
-        <span className="shrink-0 flex items-center gap-1.5">
+        <span className="shrink-0 flex items-center gap-1.5 text-xs">
           <span aria-label={socketConnected ? 'Connected' : 'Reconnecting'} title={socketConnected ? 'Connected' : 'Reconnecting'}
-            className={`h-2.5 w-2.5 rounded-full ${socketConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
-          {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-extrabold">🔥 2X</span>}
-          {totalSecs > 0 && `${secs}s  |  `}{me?.score} pts
+            className={`h-2 w-2 rounded-full ${socketConnected ? 'bg-emerald-400' : 'bg-amber-300 animate-pulse'}`} />
+          {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-extrabold">2X</span>}
+          {totalSecs > 0 && (
+            <span className={`rounded-full px-2 py-0.5 font-extrabold tabular-nums ${secs <= 10 ? 'bg-rose-500/30 text-rose-200 animate-pulse' : 'bg-white/10 text-amber-200'}`}>
+              {secs}s
+            </span>
+          )}
+          <span className="rounded-full bg-orange-500/20 border border-orange-400/30 px-2.5 py-0.5 font-extrabold text-orange-200 tabular-nums">{me?.score} pts</span>
         </span>
       </header>
+      {error && <p role="alert" className="rounded-xl bg-rose-500/20 border border-rose-400/30 px-3 py-1.5 text-center text-xs font-bold text-rose-200">{error}</p>}
       {totalSecs > 0 && (
         <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-white/10" role="progressbar"
           aria-label="Time remaining" aria-valuemin={0} aria-valuemax={totalSecs}

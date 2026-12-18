@@ -454,8 +454,8 @@ export default function TVView() {
   return (
     <main className={`relative h-screen w-screen overflow-hidden flex flex-col p-[1vw] gap-[1vw] ${tvMode ? 'tv-display-mode' : ''}`}>
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <div className={`orb-drift absolute -top-[12vh] -left-[8vw] w-[42vw] h-[42vw] rounded-full blur-[90px] transition-colors duration-1000 ${urgent ? 'bg-rose-600/25' : s.blitz ? 'bg-orange-500/25' : over ? 'bg-amber-400/20' : 'bg-orange-600/15'}`} />
-        <div className={`orb-drift absolute -bottom-[15vh] -right-[8vw] w-[45vw] h-[45vw] rounded-full blur-[100px] transition-colors duration-1000 ${urgent ? 'bg-red-700/25' : s.teamMode ? 'bg-sky-500/20' : 'bg-fuchsia-700/15'}`} style={{ animationDelay: '-5s' }} />
+        <div className={`orb-drift absolute top-[-12vh] left-[-8vw] w-[42vw] h-[42vw] rounded-full blur-[90px] transition-colors duration-1000 ${urgent ? 'bg-rose-600/25' : s.blitz ? 'bg-orange-500/25' : over ? 'bg-amber-400/20' : 'bg-orange-600/15'}`} />
+        <div className={`orb-drift absolute bottom-[-15vh] right-[-8vw] w-[45vw] h-[45vw] rounded-full blur-[100px] transition-colors duration-1000 ${urgent ? 'bg-red-700/25' : s.teamMode ? 'bg-sky-500/20' : 'bg-fuchsia-700/15'}`} style={{ animationDelay: '-5s' }} />
       </div>
       <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.5vw] font-bold">
         <span className="flex items-center gap-[.8vw] min-w-0">
@@ -576,7 +576,7 @@ export default function TVView() {
                   {p.wins > 0 && <span className="inline-flex items-center gap-[.2vw] text-[.85vw] font-extrabold text-amber-300 mt-[.15vw]"><Trophy className="w-[.85vw] h-[.85vw]" /> {p.wins}</span>}
                 </div>))}
               {Array.from({ length: Math.max(0, s.maxPlayers - s.players.length) }, (_, i) => (
-                <div key={`open-${i}`} className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] py-[.65vw] px-[.3vw] text-[.85vw] text-white/35">
+                <div key={`open-${i}`} className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/3 py-[.65vw] px-[.3vw] text-[.85vw] text-white/35">
                   <span className="grid h-[4.2vw] w-[4.2vw] place-items-center rounded-full bg-white/5"><Plus className="w-[1.6vw] h-[1.6vw]" /></span>
                   <span className="mt-[.3vw]">Open Seat</span>
                 </div>))}
@@ -615,19 +615,19 @@ export default function TVView() {
           {s.players.map(p => (
             <div key={p.id} className={`relative flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center rounded-2xl py-[.25vw] px-[.2vw] transition ${p.id === s.drawerId || p.id === s.coDrawerId ? 'bg-orange-500/12 ring-1 ring-orange-400/40' : ''} ${p.online ? '' : 'opacity-40'}`}>
               {scoreDeltas[p.id] && (
-                <span key={scoreDeltas[p.id].key} className="score-delta pointer-events-none absolute -top-[1.6vw] z-20 rounded-full bg-emerald-500 px-[.55vw] py-[.08vw] text-[.95vw] font-extrabold text-white shadow-lg">
+                <span key={scoreDeltas[p.id].key} className="score-delta pointer-events-none absolute top-[-1.6vw] z-20 rounded-full bg-emerald-500 px-[.55vw] py-[.08vw] text-[.95vw] font-extrabold text-white shadow-lg">
                   +{scoreDeltas[p.id].diff}
                 </span>
               )}
               <div className="relative">
                 <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : p.id === leaderId ? 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]' : ''}`} />
-                {p.id === leaderId && <span className="absolute -top-[1.1vw] left-1/2 -translate-x-1/2 text-[1.1vw] leading-none">👑</span>}
+                {p.id === leaderId && <span className="absolute top-[-1.1vw] left-1/2 -translate-x-1/2 text-[1.1vw] leading-none">👑</span>}
                 {p.id === s.hostId && <CrownIcon className="absolute top-[-0.9vw] left-[-0.6vw] w-[1.7vw]" />}
                 {(p.id === s.drawerId || p.id === s.coDrawerId) && <span className="absolute bottom-[-0.2vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-orange-500"><PencilIcon className="w-[1vw]" /></span>}
                 {p.guessed && <span className="absolute top-[-0.3vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-emerald-500 text-white"><CheckIcon className="w-[1vw]" /></span>}
                 {p.streak >= 2 && <span className="absolute bottom-[-0.3vw] left-[-0.7vw] rounded-full bg-rose-500 px-[.35vw] text-[.85vw] font-extrabold leading-tight">🔥{p.streak}</span>}
-                {p.bet && !p.guessed && <span className="absolute -top-[.3vw] -left-[.7vw] text-[1.1vw] leading-none">🎯</span>}
-                {p.mood && !p.bet && <span className="absolute -top-[.4vw] -left-[.7vw] text-[1.2vw] leading-none">{p.mood}</span>}
+                {p.bet && !p.guessed && <span className="absolute top-[-0.3vw] left-[-0.7vw] text-[1.1vw] leading-none">🎯</span>}
+                {p.mood && !p.bet && <span className="absolute top-[-0.4vw] left-[-0.7vw] text-[1.2vw] leading-none">{p.mood}</span>}
               </div>
               <p className="text-[1.05vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
               <p className="text-[1.05vw] text-orange-300 font-extrabold leading-tight">{p.score} pts{p.wins > 0 ? ` · 🏆${p.wins}` : ''}</p>
