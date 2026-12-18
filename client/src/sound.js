@@ -106,6 +106,20 @@ export const playThemeSwitch = () => {
   tone(440, 0.06, { type: 'sine', gain: 0.08, delay: 0 });
   tone(660, 0.08, { type: 'sine', gain: 0.08, delay: 0.05 });
 };
+export const playStreak = () => {
+  tone(587.33, 0.1, { type: 'triangle', gain: 0.12, delay: 0 });
+  tone(783.99, 0.1, { type: 'triangle', gain: 0.13, delay: 0.07 });
+  tone(1046.5, 0.22, { type: 'sine', gain: 0.14, delay: 0.14 });
+};
+export const playSabotage = () => {
+  tone(420, 0.12, { type: 'sawtooth', gain: 0.07, delay: 0, endFreq: 210 });
+  tone(260, 0.18, { type: 'sawtooth', gain: 0.07, delay: 0.1, endFreq: 130 });
+};
+export const playRoundSplash = () => {
+  tone(392.0, 0.14, { type: 'triangle', gain: 0.11, delay: 0 });
+  tone(523.25, 0.14, { type: 'triangle', gain: 0.12, delay: 0.09 });
+  tone(659.25, 0.28, { type: 'triangle', gain: 0.13, delay: 0.18 });
+};
 export function speak(text) {
   if (muted || typeof window === 'undefined' || !window.speechSynthesis) return;
   try {

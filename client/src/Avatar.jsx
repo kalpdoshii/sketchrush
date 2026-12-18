@@ -44,12 +44,21 @@ const MOUTH = {
   smirk: <path d="M45 58Q51 60 57 55" stroke={INK} strokeWidth="2.2" fill="none" strokeLinecap="round" />
 };
 
-export default function Avatar({ id = 0, className = '' }) {
+export const AVATAR_FRAMES = {
+  none: '',
+  gold: 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]',
+  neon: 'ring-fuchsia-400 shadow-[0_0_16px_rgba(232,121,249,.75)]',
+  fire: 'ring-orange-400 shadow-[0_0_16px_rgba(251,146,60,.8)]',
+  frost: 'ring-cyan-300 shadow-[0_0_16px_rgba(103,232,249,.75)]',
+};
+
+export default function Avatar({ id = 0, frame = 'none', className = '' }) {
   const avatarId = ((Number(id) || 0) % AVATAR_COUNT + AVATAR_COUNT) % AVATAR_COUNT;
+  const frameCls = AVATAR_FRAMES[frame] || '';
   if (avatarId >= DEFS.length) {
     const [emoji, bg] = EXTRA_AVATARS[avatarId - DEFS.length];
     return <span role="img" aria-label={`Avatar ${avatarId + 1}`} title={`Avatar ${avatarId + 1}`}
-      className={`grid shrink-0 place-items-center rounded-full ring-2 ring-white/30 text-[1.7em] ${className}`} style={{ backgroundColor: bg }}>
+      className={`grid shrink-0 place-items-center rounded-full ring-2 ring-white/30 text-[1.7em] ${frameCls} ${className}`} style={{ backgroundColor: bg }}>
       {emoji}
     </span>;
   }
@@ -57,7 +66,7 @@ export default function Avatar({ id = 0, className = '' }) {
   const h = HAIR[d.style];
   return (
     <svg viewBox="0 0 100 100" role="img" aria-label={`Avatar ${Number(id) + 1}`}
-      className={`block shrink-0 rounded-full ring-2 ring-white/30 ${className}`}>
+      className={`block shrink-0 rounded-full ring-2 ring-white/30 ${frameCls} ${className}`}>
       <circle cx="50" cy="50" r="50" fill={d.bg} />
       <circle cx="50" cy="50" r="49" fill="none" stroke="#000" strokeOpacity=".12" strokeWidth="2" />
       <g fill={d.hair}>{h.back}</g>

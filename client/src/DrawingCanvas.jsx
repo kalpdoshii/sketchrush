@@ -208,6 +208,62 @@ export function downloadCollagePng(gallery, ranked = []) {
   a.click();
 }
 
+export function downloadReplayVideo(strokes = [], word = 'sketch', drawer = '', theme = 'white') {
+  return new Promise(resolve => {
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H + 72;
+    if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      downloadDrawingPng(strokes, word, drawer, theme);
+      return resolve(false);
+    }
+    const themeObj = THEMES[theme] || THEMES.white;
+    const c = canvas.getContext('2d');
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+    const stream = canvas.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: mime });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.download = `sketchrush-${word.toLowerCase().replace(/\s+/g, '-')}-replay.webm`;
+      a.href = url;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      resolve(true);
+    };
+    const totalOps = Math.max(1, strokes.reduce((sum, s) => sum + (s.type === 'fill' || s.type === 'stamp' ? 12 : s.points?.length || 0), 0));
+    const duration = Math.min(4000, Math.max(1200, totalOps * 8));
+    const start = performance.now();
+    rec.start();
+    const render = now => {
+      const progress = Math.min(1, (now - start) / duration);
+      let budget = Math.max(1, Math.floor(progress * totalOps));
+      c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
+      c.lineCap = c.lineJoin = 'round';
+      for (const s of strokes) {
+        if (budget <= 0) break;
+        if (s.type === 'fill' || s.type === 'stamp') {
+          if (budget >= 1) drawStroke(c, s, Infinity, themeObj);
+          budget -= 12;
+        } else {
+          drawStroke(c, s, budget, themeObj);
+          budget -= (s.points?.length || 0);
+        }
+      }
+      c.fillStyle = '#170b16'; c.fillRect(0, H, W, 72);
+      c.fillStyle = '#fdba74'; c.font = 'bold 34px system-ui, sans-serif'; c.textAlign = 'left';
+      c.fillText(`"${word}"`, 28, H + 47);
+      c.fillStyle = '#fff7ed'; c.font = '24px system-ui, sans-serif'; c.textAlign = 'right';
+      c.fillText(`drawn by ${drawer} • SketchRush`, W - 28, H + 45);
+      if (progress < 1) requestAnimationFrame(render);
+      else setTimeout(() => rec.stop(), 350);
+    };
+    requestAnimationFrame(render);
+  });
+}
+
 export function computeInkUsed(list) {
   let used = 0;
   for (const s of list) {
@@ -228,16 +284,8 @@ export default function DrawingCanvas({ brush, brushType = 'pen', theme = 'white
   const themeObj = THEMES[theme] || THEMES.white;
 
   useEffect(() => {
-    if (customStrokes) {
-      const c = ref.current?.getContext('2d');
-      if (!c) return;
-      c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
-      c.lineCap = c.lineJoin = 'round';
-      for (const s of customStrokes) drawStroke(c, s, Infinity, themeObj);
-      return;
-    }
     if (replay) {
-      const list = getStrokes();
+      const list = customStrokes || getStrokes();
       const totalOps = list.reduce((sum, s) => sum + (s.type === 'fill' || s.type === 'stamp' ? 12 : s.points?.length || 0), 0);
       if (!totalOps) return;
       let raf = 0;
@@ -266,6 +314,14 @@ export default function DrawingCanvas({ brush, brushType = 'pen', theme = 'white
       };
       raf = requestAnimationFrame(step);
       return () => cancelAnimationFrame(raf);
+    }
+    if (customStrokes) {
+      const c = ref.current?.getContext('2d');
+      if (!c) return;
+      c.fillStyle = themeObj.bg; c.fillRect(0, 0, W, H);
+      c.lineCap = c.lineJoin = 'round';
+      for (const s of customStrokes) drawStroke(c, s, Infinity, themeObj);
+      return;
     }
 
     let frame = 0;

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot, Check, CheckCircle2, Circle, Clock, Copy, Download, Eraser, Eye, Flag, FlipHorizontal2, Flame,
-  Gamepad2, Highlighter, KeyRound, Lightbulb, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
+  Gamepad2, Highlighter, KeyRound, Lightbulb, Lock, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
   Redo2, Rocket, Send, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square,
-  Timer, Trash2, Trophy, Undo2, Users, Zap,
+  Timer, Trash2, Trophy, Undo2, Unlock, Users, Video, X, Zap,
 } from 'lucide-react';
-import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
+import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng, downloadReplayVideo } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon, CrownIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
 import { playThemeSwitch } from './sound.js';
@@ -34,6 +34,7 @@ export default function MobileController({ initialCode }) {
     } catch {}
     return Math.floor(Math.random() * AVATAR_COUNT);
   });
+  const [frame, setFrame] = useState('none');
   const [taken, setTaken] = useState([]);
   const [spectate, setSpectate] = useState(false);
   const [error, setError] = useState('');
@@ -54,6 +55,8 @@ export default function MobileController({ initialCode }) {
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [showMoreReactions, setShowMoreReactions] = useState(false);
   const [rounds, setRounds] = useState(2);
+  const [wordPack, setWordPack] = useState('all');
+  const [savingVideo, setSavingVideo] = useState(false);
   const [chaos, setChaos] = useState(false);
   const [speedMode, setSpeedMode] = useState(false);
   const [teamMode, setTeamMode] = useState(false);
@@ -95,9 +98,15 @@ export default function MobileController({ initialCode }) {
   useEffect(() => {
     const onConnect = () => setSocketConnected(true);
     const onDisconnect = () => setSocketConnected(false);
+    const onKicked = ({ reason } = {}) => {
+      sessionStorage.removeItem('player');
+      setState(null);
+      setError(reason || 'Removed from room by host.');
+    };
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
-    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); };
+    socket.on('kicked', onKicked);
+    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); socket.off('kicked', onKicked); };
   }, []);
   useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); setTemp(null); }, [turnKey]);
   const prevHaptic = useRef({ phase: null, sab: null, sec10: false });
@@ -142,7 +151,7 @@ export default function MobileController({ initialCode }) {
 
   const join = e => {
     e.preventDefault(); setError('');
-    socket.emit('player:join', { code, name, avatar, spectate }, r => {
+    socket.emit('player:join', { code, name, avatar, frame, spectate }, r => {
       if (r.error) return setError(r.error);
       sessionStorage.setItem('player', JSON.stringify({ code, playerId: r.playerId }));
       try {
@@ -210,6 +219,17 @@ export default function MobileController({ initialCode }) {
               </button>))}
           </div>
         </div>
+        <div>
+          <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-white/55">Avatar Aura</p>
+          <div className="flex gap-1.5">
+            {[['none', 'Classic'], ['gold', 'Gold'], ['neon', 'Neon'], ['fire', 'Fire'], ['frost', 'Frost']].map(([f, lbl]) => (
+              <button key={f} type="button" onClick={() => setFrame(f)}
+                className={`flex-1 rounded-xl border py-1.5 text-[11px] font-bold transition ${frame === f ? `${GLOW} bg-orange-500/20 text-white` : 'border-white/10 bg-black/25 text-white/65'}`}>
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
         <button className="btn flex items-center justify-center gap-2 py-3 text-lg" disabled={code.length !== 4 || !name.trim()}>
           <Rocket className="h-5 w-5" />
           {spectate ? 'Watch as Spectator' : 'Join Game'}
@@ -264,12 +284,19 @@ export default function MobileController({ initialCode }) {
           const isReady = p.ready || p.isBot || p.id === s.hostId;
           return (
             <div key={p.id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 ${p.online ? 'border-white/10 bg-white/6' : 'border-white/5 bg-black/20 opacity-50'}`}>
-              <Avatar id={p.avatar} className="h-8 w-8" />
+              <Avatar id={p.avatar} frame={p.frame} className="h-8 w-8" />
               <span className="min-w-0 flex-1 truncate text-xs font-bold">{p.name}</span>
               {p.id === s.hostId && <CrownIcon className="h-3.5 w-3.5 shrink-0" />}
               <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${!p.online ? 'bg-rose-500/20 text-rose-300' : isReady ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
                 {!p.online ? 'OFF' : isReady ? 'READY' : 'WAIT'}
               </span>
+              {host && p.id !== s.hostId && (
+                <button type="button" aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`}
+                  onClick={() => socket.emit('player:kick', { targetId: p.id })}
+                  className="shrink-0 rounded-full p-0.5 text-white/40 hover:bg-rose-500/25 hover:text-rose-200 transition">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           );
         })}
@@ -394,11 +421,18 @@ export default function MobileController({ initialCode }) {
                 </p>
               </div>
             </div>
-            <button type="button" onClick={copyRoomCode}
-              className="shrink-0 flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-amber-200 shadow-inner transition active:scale-95">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              <span>{me?.score ?? 0} pts</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button type="button" aria-label={s.locked ? 'Unlock room' : 'Lock room'} title={s.locked ? 'Unlock room' : 'Lock room'}
+                onClick={() => socket.emit('room:lock', { locked: !s.locked })}
+                className={`flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-extrabold transition active:scale-95 ${s.locked ? 'border-rose-400/50 bg-rose-500/20 text-rose-200' : 'border-white/15 bg-white/8 text-white/75'}`}>
+                {s.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+              </button>
+              <button type="button" onClick={copyRoomCode}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-amber-200 shadow-inner transition active:scale-95">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span>{me?.score ?? 0} pts</span>
+              </button>
+            </div>
           </div>
           <p className="pt-2 text-center text-[11px] font-bold uppercase tracking-[.18em] text-indigo-200/70">
             Room: {s.code} · Host Lobby
@@ -493,6 +527,17 @@ export default function MobileController({ initialCode }) {
                 ))}
               </div>
               <div className="rounded-xl border border-white/10 bg-black/25 p-2.5">
+                <p className="mb-1.5 text-[11px] font-extrabold text-orange-200">Word Difficulty</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[['all', 'Mixed'], ['family', 'Family'], ['hard', 'Pro / Hard']].map(([pk, lbl]) => (
+                    <button key={pk} type="button" onClick={() => setWordPack(pk)}
+                      className={`rounded-xl border py-1 text-[11px] font-bold transition ${wordPack === pk ? 'border-orange-400 bg-orange-500/25 text-orange-100' : 'border-white/10 bg-white/5 text-white/65'}`}>
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/25 p-2.5">
                 <p className="mb-1.5 text-[11px] font-extrabold text-orange-200">Word Categories <span className="font-normal text-white/50">(max 4)</span></p>
                 <div className="flex flex-wrap gap-1.5">
                   {WORD_CATEGORIES.map(category => {
@@ -555,7 +600,7 @@ export default function MobileController({ initialCode }) {
           <button type="button"
             className="flex-1 flex items-center justify-center gap-2 rounded-2xl border border-orange-300/40 bg-linear-to-r from-orange-400 via-orange-500 to-rose-500 py-3 text-base font-extrabold tracking-wide uppercase text-white shadow-[0_6px_22px_rgba(249,115,22,.45)] disabled:opacity-40 disabled:shadow-none active:scale-[.98] transition"
             disabled={count < 2 || !allReady}
-            onClick={() => { navigator.vibrate?.(20); relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
+            onClick={() => { navigator.vibrate?.(20); relayRef.current = []; socket.emit('game:start', { rounds, wordPack, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
             <Rocket className="h-4 w-4" /> Start Game
           </button>
         </div>
@@ -675,6 +720,17 @@ export default function MobileController({ initialCode }) {
           <button type="button" onClick={() => downloadDrawingPng(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme)}
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold">
             <Download className="h-4 w-4 text-orange-300" /> Save Drawing of the Match
+          </button>
+        )}
+        {s.bestTurn && (
+          <button type="button" disabled={savingVideo}
+            onClick={async () => {
+              setSavingVideo(true);
+              await downloadReplayVideo(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme);
+              setSavingVideo(false);
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-purple-400/30 bg-purple-500/15 px-4 py-2 text-sm font-bold text-purple-100 disabled:opacity-50">
+            <Video className="h-4 w-4 text-purple-300" /> {savingVideo ? 'Recording Replay…' : 'Save Video Replay (.webm)'}
           </button>
         )}
         {s.matchGallery?.length >= 2 && (
@@ -1073,7 +1129,7 @@ export default function MobileController({ initialCode }) {
         <span className="flex items-center gap-2 min-w-0">
           <button type="button" onClick={() => socket.emit('mood:set', { mood: MOODS[(MOODS.indexOf(me?.mood || '') + 1) % MOODS.length] })}
             className="relative shrink-0" aria-label="Cycle mood badge">
-            <Avatar id={me?.avatar} className="w-8 h-8" />
+            <Avatar id={me?.avatar} frame={me?.frame} className="w-8 h-8" />
             {me?.mood && <span className="absolute -bottom-1 -right-1 text-xs leading-none">{me.mood}</span>}
           </button>
           <span className="truncate text-sm font-extrabold">{me?.name}</span>
@@ -1087,6 +1143,7 @@ export default function MobileController({ initialCode }) {
           <span aria-label={socketConnected ? 'Connected' : 'Reconnecting'} title={socketConnected ? 'Connected' : 'Reconnecting'}
             className={`h-2 w-2 rounded-full ${socketConnected ? 'bg-emerald-400' : 'bg-amber-300 animate-pulse'}`} />
           {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-extrabold">2X</span>}
+          {s.mystery2x && <span className="rounded-full bg-amber-400 text-amber-950 px-2 py-0.5 text-[10px] font-extrabold">🎲2X</span>}
           {totalSecs > 0 && (
             <span className={`rounded-full px-2 py-0.5 font-extrabold tabular-nums ${secs <= 10 ? 'bg-rose-500/30 text-rose-200 animate-pulse' : 'bg-white/10 text-amber-200'}`}>
               {secs}s

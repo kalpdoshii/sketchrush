@@ -2,7 +2,19 @@ import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { randomUUID, randomInt } from 'crypto';
+import { readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
 import WORDS, { EASY, MEDIUM, HARD, WORD_CATEGORIES } from './words.js';
+
+const HOF_FILE = join(import.meta.dirname, 'halloffame.json');
+let hallOfFame = { topScores: [], fastestGuess: null };
+try {
+  const raw = JSON.parse(readFileSync(HOF_FILE, 'utf8'));
+  if (raw && Array.isArray(raw.topScores)) hallOfFame = raw;
+} catch {}
+function saveHallOfFame() {
+  try { writeFileSync(HOF_FILE, JSON.stringify(hallOfFame, null, 2)); } catch {}
+}
 
 const app = express();
 const http = createServer(app);
@@ -34,31 +46,80 @@ function botStroke(r, color, pts, size = 0.018, delay = 0) {
   (r.botTimers ||= []).push(t);
 }
 function runBotDraw(r) {
-  clearBotTimers(r);
-  const cx = 0.5, cy = 0.5, rad = 0.22;
-  const circle = Array.from({ length: 19 }, (_, i) => {
-    const a = (i / 18) * Math.PI * 2;
-    return [cx + Math.cos(a) * rad, cy + Math.sin(a) * rad];
+  const cx = 0.5, cy = 0.5;
+  const oval = (ox, oy, rx, ry, n = 20) => Array.from({ length: n + 1 }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    return [ox + Math.cos(a) * rx, oy + Math.sin(a) * ry];
   });
-  const roof = [[0.26, 0.45], [0.5, 0.2], [0.74, 0.45], [0.26, 0.45]];
-  const box = [[0.3, 0.45], [0.7, 0.45], [0.7, 0.78], [0.3, 0.78], [0.3, 0.45]];
-  const star = Array.from({ length: 11 }, (_, i) => {
+  const starPts = (ox, oy, r1, r2) => Array.from({ length: 11 }, (_, i) => {
     const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-    const d = i % 2 === 0 ? 0.25 : 0.1;
-    return [0.5 + Math.cos(a) * d, 0.5 + Math.sin(a) * d];
+    const d = i % 2 === 0 ? r1 : r2;
+    return [ox + Math.cos(a) * d, oy + Math.sin(a) * d];
   });
-  const sets = [
-    [['#f97316', circle], ['#111111', [[0.42, 0.44], [0.42, 0.46]]], ['#111111', [[0.58, 0.44], [0.58, 0.46]]], ['#ef4444', [[0.41, 0.58], [0.5, 0.64], [0.59, 0.58]]]],
-    [['#ef4444', roof], ['#3b82f6', box], ['#facc15', [[0.46, 0.78], [0.46, 0.6], [0.54, 0.6], [0.54, 0.78]]]],
-    [['#facc15', star], ['#22c55e', [[0.2, 0.8], [0.5, 0.75], [0.8, 0.8]]]],
-  ];
-  const pick = sets[randomInt(sets.length)];
-  pick.forEach(([col, pts], i) => botStroke(r, col, pts, 0.02, 700 + i * 1100));
+  const w = norm(r.word);
+  const sketches = {
+    sun: [['#facc15', oval(0.5, 0.5, 0.16, 0.21)], ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2;
+      return ['#f97316', [[0.5 + Math.cos(a) * 0.21, 0.5 + Math.sin(a) * 0.27], [0.5 + Math.cos(a) * 0.3, 0.5 + Math.sin(a) * 0.38]]];
+    })],
+    moon: [['#facc15', Array.from({ length: 15 }, (_, i) => {
+      const a = -Math.PI * 0.4 + (i / 14) * Math.PI * 1.4;
+      return [0.52 + Math.cos(a) * 0.2, 0.5 + Math.sin(a) * 0.26];
+    })], ['#facc15', Array.from({ length: 13 }, (_, i) => {
+      const a = -Math.PI * 0.35 + (i / 12) * Math.PI * 1.3;
+      return [0.6 + Math.cos(a) * 0.15, 0.5 + Math.sin(a) * 0.2];
+    })]],
+    house: [['#ef4444', [[0.26, 0.46], [0.5, 0.2], [0.74, 0.46], [0.26, 0.46]]], ['#3b82f6', [[0.3, 0.46], [0.7, 0.46], [0.7, 0.78], [0.3, 0.78], [0.3, 0.46]]], ['#92400e', [[0.46, 0.78], [0.46, 0.6], [0.54, 0.6], [0.54, 0.78]]], ['#facc15', [[0.36, 0.54], [0.42, 0.54], [0.42, 0.62], [0.36, 0.62], [0.36, 0.54]]]],
+    tree: [['#92400e', [[0.46, 0.82], [0.46, 0.54], [0.54, 0.54], [0.54, 0.82]]], ['#22c55e', oval(0.5, 0.4, 0.18, 0.22)], ['#22c55e', oval(0.38, 0.44, 0.12, 0.15)], ['#22c55e', oval(0.62, 0.44, 0.12, 0.15)]],
+    flower: [['#22c55e', [[0.5, 0.84], [0.5, 0.52]]], ['#22c55e', [[0.5, 0.7], [0.4, 0.62], [0.46, 0.72]]], ['#ec4899', oval(0.5, 0.3, 0.08, 0.1)], ['#ec4899', oval(0.4, 0.4, 0.08, 0.1)], ['#ec4899', oval(0.6, 0.4, 0.08, 0.1)], ['#ec4899', oval(0.5, 0.48, 0.08, 0.1)], ['#facc15', oval(0.5, 0.39, 0.06, 0.08)]],
+    cat: [['#f97316', oval(0.5, 0.56, 0.18, 0.22)], ['#f97316', [[0.36, 0.42], [0.34, 0.24], [0.45, 0.36]]], ['#f97316', [[0.64, 0.42], [0.66, 0.24], [0.55, 0.36]]], ['#111111', [[0.43, 0.52], [0.43, 0.54]]], ['#111111', [[0.57, 0.52], [0.57, 0.54]]], ['#ec4899', [[0.48, 0.6], [0.52, 0.6], [0.5, 0.63]]], ['#111111', [[0.38, 0.6], [0.25, 0.58]]], ['#111111', [[0.62, 0.6], [0.75, 0.58]]]],
+    fish: [['#3b82f6', oval(0.46, 0.5, 0.2, 0.15)], ['#3b82f6', [[0.66, 0.5], [0.8, 0.36], [0.8, 0.64], [0.66, 0.5]]], ['#111111', [[0.34, 0.47], [0.34, 0.49]]], ['#06b6d4', oval(0.22, 0.38, 0.03, 0.04)]],
+    car: [['#ef4444', [[0.22, 0.62], [0.22, 0.48], [0.34, 0.48], [0.42, 0.34], [0.62, 0.34], [0.7, 0.48], [0.78, 0.48], [0.78, 0.62], [0.22, 0.62]]], ['#111111', oval(0.34, 0.66, 0.06, 0.08)], ['#111111', oval(0.66, 0.66, 0.06, 0.08)]],
+    star: [['#facc15', starPts(0.5, 0.5, 0.25, 0.11)]],
+    heart: [['#ef4444', [[0.5, 0.76], [0.26, 0.5], [0.28, 0.32], [0.42, 0.28], [0.5, 0.38], [0.58, 0.28], [0.72, 0.32], [0.74, 0.5], [0.5, 0.76]]]],
+    diya: [['#92400e', [[0.3, 0.55], [0.7, 0.55], [0.62, 0.74], [0.38, 0.74], [0.3, 0.55]]], ['#f97316', [[0.5, 0.55], [0.43, 0.4], [0.5, 0.24], [0.57, 0.4], [0.5, 0.55]]], ['#facc15', [[0.5, 0.5], [0.47, 0.4], [0.5, 0.32], [0.53, 0.4], [0.5, 0.5]]]],
+    pizza: [['#facc15', [[0.5, 0.22], [0.28, 0.76], [0.72, 0.76], [0.5, 0.22]]], ['#92400e', [[0.26, 0.76], [0.74, 0.76]]], ['#ef4444', oval(0.5, 0.48, 0.04, 0.05)], ['#ef4444', oval(0.42, 0.64, 0.04, 0.05)], ['#ef4444', oval(0.58, 0.64, 0.04, 0.05)]],
+    rocket: [['#3b82f6', [[0.5, 0.16], [0.4, 0.4], [0.4, 0.7], [0.6, 0.7], [0.6, 0.4], [0.5, 0.16]]], ['#ef4444', [[0.4, 0.58], [0.28, 0.74], [0.4, 0.7]]], ['#ef4444', [[0.6, 0.58], [0.72, 0.74], [0.6, 0.7]]], ['#f97316', [[0.44, 0.72], [0.5, 0.88], [0.56, 0.72]]], ['#facc15', oval(0.5, 0.44, 0.05, 0.07)]],
+    crown: [['#facc15', [[0.25, 0.7], [0.22, 0.34], [0.38, 0.5], [0.5, 0.28], [0.62, 0.5], [0.78, 0.34], [0.75, 0.7], [0.25, 0.7]]]],
+    boat: [['#92400e', [[0.24, 0.62], [0.76, 0.62], [0.66, 0.78], [0.34, 0.78], [0.24, 0.62]]], ['#111111', [[0.5, 0.62], [0.5, 0.24]]], ['#ef4444', [[0.5, 0.24], [0.7, 0.52], [0.5, 0.52]]]],
+    apple: [['#ef4444', oval(0.5, 0.56, 0.16, 0.2)], ['#92400e', [[0.5, 0.36], [0.52, 0.24]]], ['#22c55e', [[0.52, 0.3], [0.64, 0.24], [0.58, 0.34]]]],
+    cloud: [['#3b82f6', oval(0.38, 0.54, 0.12, 0.13)], ['#3b82f6', oval(0.5, 0.46, 0.14, 0.16)], ['#3b82f6', oval(0.62, 0.54, 0.12, 0.13)]],
+    ice: [['#92400e', [[0.4, 0.52], [0.6, 0.52], [0.5, 0.84], [0.4, 0.52]]], ['#ec4899', oval(0.5, 0.42, 0.11, 0.12)], ['#facc15', oval(0.5, 0.28, 0.08, 0.09)]],
+    sword: [['#94a3b8', [[0.5, 0.16], [0.46, 0.6], [0.54, 0.6], [0.5, 0.16]]], ['#92400e', [[0.36, 0.6], [0.64, 0.6]]], ['#92400e', [[0.5, 0.6], [0.5, 0.8]]]],
+    glasses: [['#111111', oval(0.36, 0.5, 0.1, 0.12)], ['#111111', oval(0.64, 0.5, 0.1, 0.12)], ['#111111', [[0.46, 0.5], [0.54, 0.5]]]],
+    guitar: [['#92400e', oval(0.5, 0.64, 0.15, 0.18)], ['#92400e', [[0.5, 0.46], [0.5, 0.18]]], ['#111111', oval(0.5, 0.62, 0.04, 0.05)]],
+    bicycle: [['#111111', oval(0.3, 0.66, 0.11, 0.14)], ['#111111', oval(0.7, 0.66, 0.11, 0.14)], ['#ef4444', [[0.3, 0.66], [0.48, 0.46], [0.64, 0.46], [0.7, 0.66], [0.48, 0.66], [0.3, 0.66]]]],
+    mountain: [['#64748b', [[0.18, 0.76], [0.44, 0.3], [0.7, 0.76]]], ['#64748b', [[0.46, 0.76], [0.68, 0.38], [0.88, 0.76]]], ['#f8fafc', [[0.38, 0.4], [0.44, 0.3], [0.5, 0.4]]]],
+  };
+  const key = Object.keys(sketches).find(k => w.includes(k));
+  if (key) {
+    sketches[key].forEach(([col, pts], i) => botStroke(r, col, pts, 0.018, 600 + i * 850));
+    return;
+  }
+  // Procedural word-seeded sketch for any custom or unmapped word
+  let seed = 0;
+  for (let i = 0; i < w.length; i++) seed = (seed * 31 + w.charCodeAt(i)) >>> 0;
+  const rng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const cols = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7'];
+  const strokeCount = 3 + (seed % 3);
+  for (let s = 0; s < strokeCount; s++) {
+    const col = cols[Math.floor(rng() * cols.length)];
+    const px = 0.25 + rng() * 0.5, py = 0.25 + rng() * 0.5;
+    const pts = [[px, py]];
+    for (let k = 0; k < 4; k++) pts.push([Math.min(0.85, Math.max(0.15, px + (rng() - 0.5) * 0.35)), Math.min(0.85, Math.max(0.15, py + (rng() - 0.5) * 0.35))]);
+    botStroke(r, col, pts, 0.018, 600 + s * 850);
+  }
 }
 function runBotGuesses(r) {
-  clearBotTimers(r);
   const bots = online(r).filter(p => p.isBot && p.id !== r.drawerId && p.id !== r.coDrawerId);
+  const BOT_REACTS = ['🔥', '😂', '👏', '🎨'];
   for (const b of bots) {
+    const t0 = setTimeout(() => {
+      if (r.phase !== 'DRAWING' || r.players.get(r.drawerId)?.isBot) return;
+      if (randomInt(100) < 60) {
+        io.to(r.code + ':tv').emit('react', { id: randomUUID(), emoji: BOT_REACTS[randomInt(BOT_REACTS.length)], name: b.name });
+      }
+    }, 3500 + randomInt(5000));
     const t1 = setTimeout(() => {
       if (r.phase !== 'DRAWING' || guessed(r, b.id)) return;
       addFeed(r, { name: b.name, avatar: b.avatar, text: BOT_QUIPS[randomInt(BOT_QUIPS.length)] });
@@ -81,7 +142,7 @@ function runBotGuesses(r) {
         sync(r);
       }
     }, r.speedMode ? 7000 + randomInt(9000) : isBlitz(r) ? 14000 + randomInt(10000) : 24000 + randomInt(16000));
-    r.botTimers.push(t1, t2);
+    r.botTimers.push(t0, t1, t2);
   }
 }
 const RANK = [500, 400, 320, 250, 200];
@@ -162,8 +223,8 @@ function view(r, id) {
     wallArtist: r.phase === 'WAITING' ? r.strokes.at(-1)?.by || null : null,
     round: r.round, turn: r.turn, turns: r.turns, timeLeft: Math.max(0, r.endsAt - Date.now()),
     players: [...r.players.values()].map(
-      ({ id, name, avatar, score, online, streak, team, isBot, mood, matchWins, ready }) =>
-        ({ id, name, avatar, score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', wins: matchWins || 0, ready: Boolean(ready), bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })
+      ({ id, name, avatar, frame, score, online, streak, team, isBot, mood, matchWins, ready }) =>
+        ({ id, name, avatar, frame: frame || 'none', score, online, streak: streak || 0, team: team || null, isBot: Boolean(isBot), mood: mood || '', wins: matchWins || 0, ready: Boolean(ready), bet: Boolean(r.bets?.has(id)), guessed: guessed(r, id) })
     ),
     blanks: drawing ? (r.noBlanksMode ? '???' : [...r.word].map((c, i) => c === ' ' || r.hints.has(i) ? c : '_').join('')) : '',
     word: r.phase === 'TURN_REVEAL' || (drawing && mine) ? r.word : null,
@@ -192,7 +253,11 @@ function view(r, id) {
     relayPrompt, relayArt, relayDone,
     relayChains: r.phase === 'RELAY_REVEAL' ? r.relayChains : null,
     blitz: isBlitz(r),
+    mystery2x: Boolean(r.mystery2x),
+    locked: Boolean(r.locked),
+    wordPack: r.wordPack || 'all',
     speedMode: Boolean(r.speedMode),
+    hallOfFame,
     theme: r.theme || 'white',
     hintUsed: Boolean(r.drawerHintUsed),
     customCount: r.customWords?.length || 0,
@@ -298,8 +363,10 @@ function nextTurn(r) {
     const others = online(r).filter(p => p.id !== id && !p.isBot);
     if (others.length >= 2) coDrawerId = others[randomInt(others.length)].id;
   }
-  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], redoStrokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false });
-  const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+  const mystery2x = r.round >= 2 && !r.mysteryUsed && randomInt(100) < 35;
+  if (mystery2x) r.mysteryUsed = true;
+  Object.assign(r, { drawerId: id, coDrawerId, spyId: null, decoyWord: null, spyResult: null, bets: new Set(), allIns: new Set(), word: '', correct: [], drawerPoints: 0, strokes: [], redoStrokes: [], hints: new Set(), theme: 'white', drawerHintUsed: false, mystery2x });
+  const tier = r.wordPack === 'family' ? EASY : r.wordPack === 'hard' ? HARD : (r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD);
   const availableWords = wordPool(r, tier);
   const customPool = (r.customWords || []).filter(w => !r.used.has(w));
   if (r.customOnly && (r.customWords?.length || 0) >= 3) {
@@ -330,7 +397,7 @@ function startDrawing(r, word) {
     const cands = online(r).filter(p => !p.isBot && p.id !== r.drawerId && p.id !== r.coDrawerId);
     if (cands.length >= 2) {
       r.spyId = cands[randomInt(cands.length)].id;
-      const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+      const tier = r.wordPack === 'family' ? EASY : r.wordPack === 'hard' ? HARD : (r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD);
       r.decoyWord = tier.find(w => w !== word) || 'Mystery';
     }
   }
@@ -339,6 +406,7 @@ function startDrawing(r, word) {
     const idx = [...word].map((c, i) => c === ' ' ? -1 : i).filter(i => i >= 0);
     r.hints.add(idx[randomInt(idx.length)]); sync(r);
   }, r.speedMode ? 12000 : isBlitz(r) ? 15000 : 30000);
+  clearBotTimers(r);
   if (r.players.get(r.drawerId)?.isBot) runBotDraw(r);
   runBotGuesses(r);
   sync(r);
@@ -393,7 +461,7 @@ function checkAll(r) {
   const g = online(r).filter(p => p.id !== r.drawerId && p.id !== r.coDrawerId);
   if (r.phase !== 'DRAWING' || !g.length || !g.every(p => guessed(r, p.id))) return;
   const d = r.players.get(r.drawerId), d2 = r.coDrawerId && r.players.get(r.coDrawerId);
-  const mult = isBlitz(r) ? 2 : 1;
+  const mult = (isBlitz(r) ? 2 : 1) * (r.mystery2x ? 2 : 1);
   if (d) { d.score += 100 * mult; r.drawerPoints += 100 * mult; recordPoints(r, d.id, 'drawer', 100 * mult); }
   if (d2) { d2.score += 100 * mult; recordPoints(r, d2.id, 'drawer', 100 * mult); }
   endDrawing(r);
@@ -412,7 +480,19 @@ function gameOver(r) {
     return startDrawing(r, w);
   }
   r.suddenDeath = false;
-  if (ranked[0] && ranked[0].score > 0) ranked[0].matchWins = (ranked[0].matchWins || 0) + 1;
+  if (ranked[0] && ranked[0].score > 0) {
+    ranked[0].matchWins = (ranked[0].matchWins || 0) + 1;
+    if (!ranked[0].frame || ranked[0].frame === 'none') ranked[0].frame = 'gold';
+    if (!ranked[0].isBot) {
+      hallOfFame.topScores = [...hallOfFame.topScores, { name: ranked[0].name, score: ranked[0].score, date: Date.now() }]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+    }
+  }
+  if (r.stats?.fastest && (!hallOfFame.fastestGuess || r.stats.fastest.ms < hallOfFame.fastestGuess.ms)) {
+    hallOfFame.fastestGuess = { name: r.stats.fastest.name, ms: r.stats.fastest.ms, secs: (r.stats.fastest.ms / 1000).toFixed(1) };
+  }
+  saveHallOfFame();
   phase(r, 'GAME_OVER'); r.drawerId = null; r.coDrawerId = null; sync(r);
 }
 const addFeed = (r, item) => { r.feed = [...r.feed, { key: randomUUID(), ...item }].slice(-14); };
@@ -444,11 +524,12 @@ io.on('connection', socket => {
     const r = rooms.get(String(code).toUpperCase());
     ack(r ? { taken: [...r.players.values()].map(q => q.avatar) } : { error: 'Room not found' });
   });
-  on('player:join', ({ code, name, avatar, spectate }, ack) => {
+  on('player:join', ({ code, name, avatar, frame, spectate }, ack) => {
     const r = rooms.get(String(code).toUpperCase());
     name = String(name || '').trim().slice(0, 14);
     if (!r) return ack({ error: 'Room not found. Check the code on the TV.' });
     if (!name) return ack({ error: 'Enter your name.' });
+    if (r.locked) return ack({ error: 'Room is locked by the host.' });
     if (spectate || r.players.size >= (r.isPublic ? 8 : 10) || r.phase !== 'WAITING') {
       r.spectators ||= new Map();
       const sp = { id: randomUUID(), name, avatar: Number.isInteger(avatar) ? avatar : 0, isSpectator: true };
@@ -461,7 +542,8 @@ io.on('connection', socket => {
     if (Number.isInteger(avatar) && avatar >= 0 && avatar < AVATAR_COUNT) {
       if (used.has(avatar)) return ack({ error: 'That character was just taken. Pick another.' });
     } else avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i));
-    const p = { id: randomUUID(), name, avatar, score: 0, ready: false };
+    const FRAMES = new Set(['none', 'gold', 'neon', 'fire', 'frost']);
+    const p = { id: randomUUID(), name, avatar, frame: FRAMES.has(frame) ? frame : 'none', score: 0, ready: false };
     r.players.set(p.id, p); ack({ playerId: p.id }); attach(r, p);
   });
   on('quick:join', ({ name }, ack) => {
@@ -478,7 +560,7 @@ io.on('connection', socket => {
     }
     const used = new Set([...r.players.values()].map(q => q.avatar));
     const avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i));
-    const p = { id: randomUUID(), name, avatar, score: 0, ready: false };
+    const p = { id: randomUUID(), name, avatar, frame: 'none', score: 0, ready: false };
     r.players.set(p.id, p);
     attach(r, p);
     ack({ code: r.code, playerId: p.id });
@@ -525,11 +607,12 @@ io.on('connection', socket => {
     r.players.set(b.id, b);
     sync(r);
   });
-  on('game:start', ({ rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }) => {
+  on('game:start', ({ rounds, wordPack, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }) => {
     const [r, p] = ctx();
     if (!p || p.id !== r.hostId || r.phase !== 'WAITING' || online(r).length < 2
       || online(r).some(player => !player.isBot && player.id !== r.hostId && !player.ready)) return;
     r.rounds = [1, 2, 3].includes(rounds) ? rounds : 2;
+    r.wordPack = ['all', 'family', 'hard'].includes(wordPack) ? wordPack : 'all';
     r.categories = Array.isArray(categories) ? [...new Set(categories.filter(category => Object.hasOwn(WORD_CATEGORIES, category)))].slice(0, 4) : [];
     r.chaos = Boolean(chaos);
     r.speedMode = Boolean(speedMode);
@@ -549,7 +632,7 @@ io.on('connection', socket => {
       midpointScores: r.rounds === 1 ? new Map([...r.players.values()].map(q => [q.id, q.score])) : null,
       pointBreakdown: new Map([...r.players.values()].map(q => [q.id, { guesses: 0, bonuses: 0, drawer: 0 }]))
     };
-    r.round = 0; r.feed = []; r.bestTurn = null; r.turnGallery = []; r.crowdWinner = null; r.strokes = []; r.suddenDeath = false; r.suddenDeathDone = false; strokesOut(r);
+    r.round = 0; r.mysteryUsed = false; r.mystery2x = false; r.feed = []; r.bestTurn = null; r.turnGallery = []; r.crowdWinner = null; r.strokes = []; r.suddenDeath = false; r.suddenDeathDone = false; strokesOut(r);
     if (r.relayMode && online(r).filter(q => !q.isBot).length >= 2) return startRelay(r);
     newRound(r); nextTurn(r);
   });
@@ -605,21 +688,48 @@ io.on('connection', socket => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'WORD_SELECTION' || p.id !== r.drawerId || p.rerollUsed) return;
     p.rerollUsed = true;
-    const tier = r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD;
+    const tier = r.wordPack === 'family' ? EASY : r.wordPack === 'hard' ? HARD : (r.round <= 1 ? EASY : r.round === 2 ? MEDIUM : HARD);
     const availableWords = r.customOnly && (r.customWords?.length || 0) >= 3 ? r.customWords : wordPool(r, tier);
     let pool = availableWords.filter(w => !r.used.has(w) && !r.choices.includes(w));
     if (pool.length < 3) pool = availableWords.filter(w => !r.choices.includes(w));
     r.choices = [0, 1, 2].map(() => pool.splice(randomInt(pool.length), 1)[0]);
     sync(r);
   });
+  on('room:lock', ({ locked }, ack) => {
+    const [r, p] = ctx();
+    if (!p || p.id !== r.hostId) return ack({ error: 'Only host can lock room.' });
+    r.locked = Boolean(locked);
+    ack({ ok: true, locked: r.locked });
+    sync(r);
+  });
+  on('player:kick', ({ targetId }, ack) => {
+    const [r, p] = ctx();
+    if (!p || p.id !== r.hostId || !targetId || targetId === r.hostId) return ack({ error: 'Cannot kick player.' });
+    const target = r.players.get(targetId);
+    if (!target) return ack({ error: 'Player not found.' });
+    clearTimeout(target.dropTimer);
+    r.players.delete(targetId);
+    r.queue = r.queue.filter(id => id !== targetId);
+    io.to(targetId).emit('kicked', { reason: 'Removed by host' });
+    ack({ ok: true });
+    if (r.drawerId === targetId && r.phase === 'DRAWING') reveal(r);
+    else if (r.drawerId === targetId && r.phase === 'WORD_SELECTION') nextTurn(r);
+    else { sync(r); checkAll(r); }
+  });
   on('turn:skip', () => {
     const [r, p] = ctx();
-    if (p && r.phase === 'DRAWING' && (p.id === r.drawerId || p.id === r.coDrawerId)) reveal(r);
+    if (p && r.phase === 'DRAWING' && (p.id === r.drawerId || p.id === r.coDrawerId || p.id === r.hostId)) reveal(r);
+    else if (p && r.phase === 'WORD_SELECTION' && p.id === r.hostId) nextTurn(r);
   });
   const MOODS = new Set(['', '😎', '🤯', '😴', '🔥']);
   on('mood:set', ({ mood }) => {
     const [r, p] = ctx();
     if (p && MOODS.has(mood)) { p.mood = mood; sync(r); }
+  });
+  const PLAYER_FRAMES = new Set(['none', 'gold', 'neon', 'fire', 'frost']);
+  on('frame:set', ({ frame }) => {
+    const [r, p] = ctx();
+    if (p && PLAYER_FRAMES.has(frame)) { p.frame = frame; sync(r); }
   });
   const drawer = () => {
     const [r, p] = ctx();
@@ -783,7 +893,7 @@ io.on('connection', socket => {
     const g = norm(text).slice(0, 40), gs = squash(g), ws = squash(r.word); if (!gs) return;
     if (r.stats) r.stats.attempts.set(p.id, (r.stats.attempts.get(p.id) || 0) + 1);
     if (gs === ws) { // 'autorickshaw' matches 'Auto Rickshaw'
-      const mult = (isBlitz(r) ? 2 : 1) * (r.noBlanksMode ? 1.5 : 1);
+      const mult = (isBlitz(r) ? 2 : 1) * (r.noBlanksMode ? 1.5 : 1) * (r.mystery2x ? 2 : 1);
       p.streak = (p.streak || 0) + 1;
       const bonus = p.streak >= 2 ? 50 : 0;
       const turnDur = r.suddenDeath ? 20000 : r.speedMode ? 25000 : isBlitz(r) ? 30000 : TIME.DRAWING;

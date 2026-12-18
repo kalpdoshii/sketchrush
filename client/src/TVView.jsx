@@ -4,7 +4,7 @@ import { Copy, Flame, Link2, Maximize2, Mic, MicOff, Music, Palette, Plus, Setti
 import DrawingCanvas from './DrawingCanvas.jsx';
 import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
-import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer, speak } from './sound.js';
+import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer, playStreak, playSabotage, playRoundSplash, speak } from './sound.js';
 
 const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20 };
 
@@ -22,9 +22,11 @@ export default function TVView() {
   const [correctAnnouncement, setCorrectAnnouncement] = useState(null);
   const [showCelebration, setShowCelebration] = useState(true);
   const [scoreDeltas, setScoreDeltas] = useState({});
+  const [roundSplash, setRoundSplash] = useState(null);
+  const [bestReplayKey, setBestReplayKey] = useState(0);
   const announcementCount = useRef(0);
   const prevScores = useRef(new Map());
-  const prev = useRef({ phase: null, correct: 0, players: 0, sec: null });
+  const prev = useRef({ phase: null, correct: 0, players: 0, sec: null, round: 0, sab: null });
   const ms = useMsLeft(s?.deadline);
   useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
     ({ code }) => sessionStorage.setItem('tvCode', code)), []);
@@ -60,6 +62,11 @@ export default function TVView() {
     if (!s) return;
     const p = prev.current;
     if (s.phase !== p.phase) {
+      if (s.phase === 'WORD_SELECTION' && s.round > p.round) {
+        playRoundSplash();
+        setRoundSplash({ round: s.round, rounds: s.rounds, blitz: s.blitz });
+        setTimeout(() => setRoundSplash(null), 2200);
+      }
       if (s.phase === 'DRAWING') playStart();
       else if (s.phase === 'TURN_REVEAL') {
         playReveal(s.correct.length > 0);
@@ -67,17 +74,24 @@ export default function TVView() {
       }
       else if (s.phase === 'GAME_OVER') {
         setShowCelebration(true);
+        setBestReplayKey(0);
         playFanfare();
         const win = [...s.players].sort((a, b) => b.score - a.score)[0];
         if (voiceOn && win) speak(`${win.name} wins the game with ${win.score} points!`);
       }
     }
-    if (s.phase === 'DRAWING' && s.correct.length > p.correct) playCorrect();
+    if (s.phase === 'DRAWING' && s.correct.length > p.correct) {
+      const latest = s.correct[s.correct.length - 1];
+      const pl = s.players.find(q => q.id === latest?.id);
+      if (pl?.streak >= 2) playStreak();
+      else playCorrect();
+    }
+    if (s.phase === 'DRAWING' && s.sabotage?.type && s.sabotage.type !== p.sab) playSabotage();
     if (s.phase === 'WAITING' && s.players.length > p.players) playPop();
     if (s.phase === 'DRAWING' && secs > 0 && secs <= 10 && secs !== p.sec) playTick();
     if (s.phase === 'DRAWING' || s.phase === 'ART_VOTE') startMusic(Boolean(s.blitz || (secs > 0 && secs <= 10)));
     else stopMusic();
-    prev.current = { phase: s.phase, correct: s.correct.length, players: s.players.length, sec: secs };
+    prev.current = { phase: s.phase, correct: s.correct.length, players: s.players.length, sec: secs, round: s.round, sab: s.sabotage?.type || null };
   }, [s, secs]);
   useEffect(() => () => stopMusic(), []);
   useEffect(() => {
@@ -256,73 +270,84 @@ export default function TVView() {
   );
   else if (over) {
     const podium = [
-      { idx: 1, label: '2nd', h: 'h-[12vw]', av: 'w-[7vw] h-[7vw]', ring: 'ring-slate-300/70', bar: 'from-slate-300/35 to-slate-600/25 border-slate-300/40 text-slate-100' },
-      { idx: 0, label: '1st', h: 'h-[16vw]', av: 'w-[9.5vw] h-[9.5vw]', ring: 'ring-amber-300 shadow-[0_0_40px_rgba(251,191,36,.45)]', bar: 'from-amber-300/45 via-amber-500/30 to-orange-700/25 border-amber-300/60 text-amber-100' },
-      { idx: 2, label: '3rd', h: 'h-[9vw]', av: 'w-[6.5vw] h-[6.5vw]', ring: 'ring-orange-400/70', bar: 'from-orange-400/35 to-rose-800/25 border-orange-400/45 text-orange-100' },
+      { idx: 1, label: '2ND', h: 'h-[11vw]', av: 'w-[6.8vw] h-[6.8vw]', ring: 'ring-4 ring-slate-200 shadow-[0_0_24px_rgba(226,232,240,.4)]', bar: 'from-slate-200/85 via-slate-400/80 to-slate-600/90 border-slate-100/70 text-slate-900' },
+      { idx: 0, label: '1ST', h: 'h-[14.5vw]', av: 'w-[9vw] h-[9vw]', ring: 'ring-4 ring-amber-300 shadow-[0_0_40px_rgba(251,191,36,.75)]', bar: 'from-amber-200 via-amber-400 to-amber-700 border-amber-100/80 text-amber-950' },
+      { idx: 2, label: '3RD', h: 'h-[8.5vw]', av: 'w-[6.2vw] h-[6.2vw]', ring: 'ring-4 ring-amber-600/90 shadow-[0_0_20px_rgba(217,119,6,.4)]', bar: 'from-amber-500/85 via-orange-700/85 to-amber-950/90 border-amber-300/60 text-amber-50' },
     ];
-    const dots = ['#fbbf24', '#fb7185', '#34d399', '#60a5fa', '#c084fc', '#fb923c'];
+    const dots = ['#fbbf24', '#fde047', '#fb7185', '#34d399', '#60a5fa', '#fb923c'];
     stage = (
-      <div className="relative w-full h-full flex gap-[1.5vw] p-[1.5vw] items-stretch overflow-hidden rounded-2xl bg-black/25 border border-white/10">
+      <div className="relative w-full h-full flex gap-[1.5vw] p-[1.4vw] items-stretch overflow-hidden rounded-3xl bg-linear-to-b from-[#171232] via-[#1c153d] to-[#110c26] border border-indigo-300/20 shadow-2xl">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -top-[18%] left-[10%] w-[26vw] h-[75%] rotate-[22deg] bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
+          <div className="absolute -top-[18%] right-[36%] w-[26vw] h-[75%] -rotate-[22deg] bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
+        </div>
         {showCelebration && <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          {Array.from({ length: 18 }, (_, i) => (
+          {Array.from({ length: 22 }, (_, i) => (
             <span key={i} className="confetti absolute top-0 w-2.5 h-4 rounded-sm"
-              style={{ left: `${(i * 5.7) % 100}%`, background: dots[i % dots.length], '--dur': `${3.8 + (i % 4) * 0.7}s`, '--delay': `${(i % 6) * -0.6}s` }} />
+              style={{ left: `${(i * 4.7) % 100}%`, background: dots[i % dots.length], '--dur': `${3.6 + (i % 4) * 0.65}s`, '--delay': `${(i % 6) * -0.55}s` }} />
           ))}
         </div>}
 
         <div className="relative flex-1 min-w-0 flex flex-col items-center justify-between">
-          <div className="text-center mt-[.5vw]">
-            <h1 className="text-[3vw] font-extrabold tracking-tight leading-none bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">
-              Final Standings
-            </h1>
-            <div className="mt-[.3vw] flex items-center justify-center gap-2">
-              <p className="text-[1.25vw] text-white/60">Rematch or change modes from the lobby</p>
+          <div className="text-center mt-[.2vw] flex flex-col items-center gap-[.45vw]">
+            <div className="inline-flex items-center gap-[.7vw] rounded-full border border-amber-200/70 bg-linear-to-r from-amber-500 via-yellow-400 to-amber-500 px-[1.8vw] py-[.35vw] text-[1.25vw] font-extrabold tracking-widest text-amber-950 shadow-[0_0_28px_rgba(251,191,36,.45)]">
+              <Trophy className="w-[1.3vw] h-[1.3vw]" />
+              <span>MATCH COMPLETED</span>
+              <Trophy className="w-[1.3vw] h-[1.3vw]" />
+            </div>
+            <div className="flex items-center justify-center gap-2.5">
+              <p className="text-[1.15vw] text-indigo-100/75 font-semibold">Rematch or change modes from the lobby</p>
               {showCelebration && <button type="button" onClick={() => setShowCelebration(false)}
-                className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[.9vw] font-bold">Skip celebration →</button>}
+                className="rounded-full border border-white/20 bg-white/10 hover:bg-white/20 px-3 py-0.5 text-[.85vw] font-bold transition">Skip celebration →</button>}
             </div>
             {s.awards && (s.awards.fastest || s.awards.fav || s.awards.close || s.awards.mostAccurate || s.awards.mostWrong || s.awards.biggestComeback) && (
-              <div className="flex flex-wrap justify-center gap-[.6vw] mt-[.6vw]">
-                {s.awards.fastest && (
-                  <span className="rounded-full bg-amber-400/15 border border-amber-300/30 px-[.9vw] py-[.25vw] text-[1.05vw] font-bold text-amber-200">
-                    ⚡ Speed Demon: {s.awards.fastest.name} ({s.awards.fastest.secs}s)
-                  </span>
-                )}
+              <div className="flex flex-wrap justify-center gap-[.55vw]">
                 {s.awards.fav && (
-                  <span className="rounded-full bg-rose-400/15 border border-rose-300/30 px-[.9vw] py-[.25vw] text-[1.05vw] font-bold text-rose-200">
-                    🎨 Crowd Favorite: {s.awards.fav.name} ({s.awards.fav.count} reactions)
+                  <span className="rounded-full bg-rose-500/20 border border-rose-300/45 px-[.9vw] py-[.2vw] text-[1vw] font-bold text-rose-100 shadow-sm">
+                    👑 Crowd Favorite: {s.awards.fav.name} ({s.awards.fav.count} reactions)
                   </span>
                 )}
                 {s.awards.close && (
-                  <span className="rounded-full bg-sky-400/15 border border-sky-300/30 px-[.9vw] py-[.25vw] text-[1.05vw] font-bold text-sky-200">
-                    🎯 Close Call: {s.awards.close.name} ({s.awards.close.count}x)
+                  <span className="rounded-full bg-sky-500/20 border border-sky-300/45 px-[.9vw] py-[.2vw] text-[1vw] font-bold text-sky-100 shadow-sm">
+                    🔥 Close Call: {s.awards.close.name} ({s.awards.close.count}x)
+                  </span>
+                )}
+                {s.awards.fastest && (
+                  <span className="rounded-full bg-amber-400/20 border border-amber-300/45 px-[.9vw] py-[.2vw] text-[1vw] font-bold text-amber-100 shadow-sm">
+                    ⚡ Speed Demon: {s.awards.fastest.name} ({s.awards.fastest.secs}s)
                   </span>
                 )}
                 {s.crowdWinner && (
-                  <span className="rounded-full bg-purple-400/15 border border-purple-300/30 px-[.9vw] py-[.25vw] text-[1.05vw] font-bold text-purple-200">
+                  <span className="rounded-full bg-purple-400/20 border border-purple-300/45 px-[.9vw] py-[.2vw] text-[1vw] font-bold text-purple-100 shadow-sm">
                     🗳️ Crowd Choice: {s.crowdWinner.drawer} (+150)
                   </span>
                 )}
               </div>
             )}
             {s.teamMode && (
-              <p className="text-[1.4vw] font-extrabold mt-[.5vw]">
+              <p className="text-[1.3vw] font-extrabold text-amber-200">
                 {blazeScore === frostScore ? '⚔️ Team Tie!' : blazeScore > frostScore ? `🔥 Team Blaze Wins (${blazeScore} - ${frostScore})` : `❄️ Team Frost Wins (${frostScore} - ${blazeScore})`}
               </p>
             )}
           </div>
 
-          <div className="w-full max-w-[52vw] flex items-end justify-center gap-[2vw] pb-[.5vw]">
+          <div className="w-full max-w-[48vw] flex items-end justify-center gap-[1.4vw] pt-[1vw]">
             {podium.map(({ idx, label, h, av, ring, bar }) => ranked[idx] && (
               <div key={idx} className="podium-rise flex-1 min-w-0 flex flex-col items-center" style={{ animationDelay: `${idx * 120}ms` }}>
-                {idx === 0 && <CrownIcon className="w-[4.2vw] mb-[-0.4vw] drop-shadow-[0_4px_12px_rgba(251,191,36,.6)]" />}
-                <div className={`rounded-full p-[.25vw] ${idx === 0 ? 'bg-amber-400/20' : ''}`}>
-                  <Avatar id={ranked[idx].avatar} className={`${av} ${ring}`} />
+                {idx === 0 && <CrownIcon className="w-[4vw] mb-[-0.5vw] z-10 drop-shadow-[0_4px_14px_rgba(251,191,36,.85)]" />}
+                <div className={`relative rounded-full p-[.3vw] ${idx === 0 ? 'bg-linear-to-b from-amber-300/40 to-amber-500/10' : ''}`}>
+                  <Avatar id={ranked[idx].avatar} frame={ranked[idx].frame} className={`${av} ${ring}`} />
                 </div>
-                <p className="text-[1.9vw] font-extrabold max-w-full truncate px-2 mt-[.5vw]">{ranked[idx].name}</p>
-                <div className={`w-full ${h} mt-[.4vw] rounded-t-3xl bg-linear-to-b ${bar} border backdrop-blur-md flex flex-col items-center justify-center text-center shadow-xl`}>
-                  <span className="text-[1.5vw] uppercase tracking-widest opacity-80 font-bold">{label}</span>
-                  <span className="text-[2.8vw] font-extrabold leading-none mt-[.2vw] tabular-nums">{ranked[idx].score}</span>
-                  <span className="text-[1vw] opacity-65">pts</span>
+                {idx === 0 && (
+                  <span className="-mt-[.9vw] z-10 inline-flex items-center gap-[.25vw] rounded-full border border-amber-100/80 bg-linear-to-r from-amber-400 via-yellow-300 to-amber-400 px-[.8vw] py-[.12vw] text-[.85vw] font-extrabold tracking-wider text-amber-950 shadow-lg">
+                    👑 CHAMPION
+                  </span>
+                )}
+                <p className="text-[1.75vw] font-extrabold max-w-full truncate px-2 mt-[.35vw] text-white drop-shadow">{ranked[idx].name}</p>
+                <div className={`relative w-full ${h} mt-[.35vw] rounded-t-2xl bg-linear-to-b ${bar} border-t-4 border-x shadow-[0_-8px_30px_rgba(0,0,0,.35)] flex flex-col items-center justify-center text-center`}>
+                  <span className="text-[1.2vw] uppercase tracking-widest font-extrabold opacity-80">{label}</span>
+                  <span className="text-[2.6vw] font-extrabold leading-none mt-[.15vw] tabular-nums drop-shadow-sm">{ranked[idx].score.toLocaleString()}</span>
+                  <span className="text-[.95vw] font-bold opacity-75">pts</span>
                 </div>
               </div>
             ))}
@@ -331,32 +356,42 @@ export default function TVView() {
 
         <aside className="relative w-[30%] shrink-0 min-h-0 flex flex-col gap-[1vw]">
           {s.bestTurn && (
-            <div className="rounded-2xl bg-black/45 border border-white/15 p-[1vw] flex flex-col gap-[.5vw] shrink-0">
-              <div className="flex items-center justify-between text-[1.15vw]">
-                <span className="font-extrabold text-orange-300">🎨 Drawing of the Match</span>
-                <span className="text-white/60 truncate ml-2">by {s.bestTurn.drawer}</span>
+            <div className="rounded-3xl bg-linear-to-b from-[#332316]/90 to-[#21170f]/95 border-2 border-amber-400/50 shadow-[0_0_28px_rgba(251,191,36,.16)] p-[1vw] flex flex-col gap-[.5vw] shrink-0">
+              <div className="flex items-center justify-between text-[1.05vw] gap-2">
+                <span className="inline-flex items-center gap-[.35vw] font-extrabold uppercase tracking-wider text-amber-300 truncate">
+                  <Trophy className="w-[1.1vw] h-[1.1vw] shrink-0" /> Drawing of the Match
+                </span>
+                <button type="button" onClick={() => setBestReplayKey(k => k + 1)}
+                  className="shrink-0 rounded-full border border-amber-300/40 bg-amber-400/20 hover:bg-amber-400/35 px-[.65vw] py-[.12vw] text-[.85vw] font-extrabold text-amber-200 transition">
+                  ▶ Replay
+                </button>
               </div>
-              <div className="w-full aspect-4/3 flex items-center justify-center rounded-xl overflow-hidden bg-white">
-                <DrawingCanvas fit theme={s.bestTurn.theme} strokes={s.bestTurn.strokes} />
+              <div className="w-full aspect-4/3 flex items-center justify-center rounded-2xl overflow-hidden bg-white shadow-inner">
+                <DrawingCanvas key={bestReplayKey} fit replay={bestReplayKey > 0} theme={s.bestTurn.theme} strokes={s.bestTurn.strokes} />
               </div>
-              <p className="text-center text-[1.4vw] font-extrabold text-white tracking-wide">“{s.bestTurn.word}”</p>
+              <div className="flex items-center justify-between px-1">
+                <p className="text-[1.25vw] font-extrabold text-white tracking-wide truncate">“{s.bestTurn.word}”</p>
+                <span className="text-[.95vw] text-amber-100/70 font-semibold shrink-0">by {s.bestTurn.drawer}</span>
+              </div>
             </div>
           )}
 
-          <div className="flex-1 min-h-0 rounded-2xl bg-black/45 border border-white/15 p-[1vw] flex flex-col overflow-hidden">
-            <h2 className="text-[1.3vw] font-extrabold text-white/80 mb-[.5vw] shrink-0">Leaderboard</h2>
+          <div className="flex-1 min-h-0 rounded-3xl bg-[#181233]/90 border border-indigo-300/20 p-[1vw] flex flex-col overflow-hidden shadow-xl">
+            <h2 className="text-[1.25vw] font-extrabold text-white/90 mb-[.55vw] shrink-0">Leaderboard</h2>
             <div className="flex-1 min-h-0 overflow-y-auto space-y-[.45vw]">
               {ranked.map((p, i) => (
                 <div key={p.id}>
-                  <div className={`flex items-center gap-[.6vw] rounded-xl px-[.7vw] py-[.35vw] text-[1.2vw] ${i === 0 ? 'bg-amber-400/15 border border-amber-300/30' : 'bg-white/5'}`}>
-                    <span className="w-[1.8vw] font-extrabold text-white/60">#{i + 1}</span>
+                  <div className={`flex items-center gap-[.6vw] rounded-2xl px-[.75vw] py-[.45vw] text-[1.15vw] border ${i === 0 ? 'bg-linear-to-r from-amber-500/25 to-amber-900/10 border-amber-300/45' : 'bg-white/6 border-white/10'}`}>
+                    <span className={`grid place-items-center w-[1.8vw] h-[1.8vw] rounded-full text-[.85vw] font-extrabold shrink-0 ${i === 0 ? 'bg-amber-400 text-amber-950' : i === 1 ? 'bg-slate-300 text-slate-900' : i === 2 ? 'bg-amber-600 text-white' : 'bg-white/10 text-white/70'}`}>
+                      #{i + 1}
+                    </span>
                     <Avatar id={p.avatar} className="w-[2.2vw] h-[2.2vw] shrink-0" />
                     <span className="font-bold truncate flex-1">{p.name}</span>
-                    <span className="font-extrabold text-orange-300 tabular-nums">{p.score}</span>
-                    {p.isBot && <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[.8vw] font-extrabold text-sky-200">BOT</span>}
+                    <span className="font-extrabold text-amber-300 tabular-nums">{p.score.toLocaleString()} pts</span>
+                    {p.isBot && <span className="rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5 text-[.75vw] font-extrabold text-white/75">BOT</span>}
                   </div>
                   {s.scoreBreakdown?.[p.id] && (
-                    <p className="ml-[3.8vw] text-[.85vw] text-white/55">
+                    <p className="ml-[3.8vw] text-[.8vw] text-white/50 mt-[.1vw]">
                       Guesses {s.scoreBreakdown[p.id].guesses >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].guesses} · Bonuses {s.scoreBreakdown[p.id].bonuses >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].bonuses} · Drawing {s.scoreBreakdown[p.id].drawer >= 0 ? '+' : ''}{s.scoreBreakdown[p.id].drawer}
                     </p>
                   )}
@@ -482,12 +517,24 @@ export default function TVView() {
               <Flame className="w-[1vw] h-[1vw]" /> 2X BLITZ
             </span>
           )}
+          {!lobby && !over && s.mystery2x && (
+            <span className="inline-flex items-center gap-[.3vw] rounded-full bg-linear-to-r from-amber-400 to-yellow-500 text-amber-950 px-[.8vw] py-[.15vw] text-[1vw] font-extrabold animate-pulse">
+              🎲 MYSTERY 2X
+            </span>
+          )}
         </span>
         <span className="flex items-center justify-center">
-          {total > 0 && <b className={`text-[2.6vw] leading-none tabular-nums ${urgent ? 'text-red-400 animate-pulse' : 'text-amber-300'}`}>{secs}s</b>}
+          {over ? (
+            <span className="text-[2.2vw] leading-none font-extrabold tracking-wider bg-linear-to-r from-amber-200 via-yellow-300 to-amber-200 bg-clip-text text-transparent drop-shadow">
+              ★ FINAL STANDINGS ★
+            </span>
+          ) : (
+            total > 0 && <b className={`text-[2.6vw] leading-none tabular-nums ${urgent ? 'text-red-400 animate-pulse' : 'text-amber-300'}`}>{secs}s</b>
+          )}
         </span>
         <span className="flex items-center gap-[.6vw]">
           {s.spectatorCount > 0 && <span className="text-[1.1vw] text-amber-200">🍿{s.spectatorCount}</span>}
+          {s.locked && <span className="rounded-xl border border-rose-400/40 bg-rose-500/20 px-[.7vw] py-[.2vw] text-[1vw] font-extrabold text-rose-200">🔒 LOCKED</span>}
           <span className="rounded-xl border border-white/15 bg-white/10 px-[.9vw] py-[.25vw] text-[1.2vw] font-extrabold tracking-wider">ROOM {s.code}</span>
           <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
             className={`rounded-xl bg-white/10 hover:bg-white/20 p-2 leading-none transition ${muted ? 'text-rose-300' : 'text-white'}`}>
@@ -548,6 +595,18 @@ export default function TVView() {
       )}
 
       <div className="flex-1 min-h-0 flex gap-4 relative">
+        {roundSplash && (
+          <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-black/55 backdrop-blur-sm">
+            <div className="pop-in text-center rounded-3xl border-2 border-amber-300/60 bg-linear-to-b from-[#2b1f4d] to-[#17102e] px-[4vw] py-[2vw] shadow-[0_0_60px_rgba(251,191,36,.35)]">
+              <p className="text-[1.4vw] font-extrabold uppercase tracking-[.3em] text-amber-300">
+                {roundSplash.blitz ? '🔥 Final Round — 2X Blitz' : 'Get Ready'}
+              </p>
+              <h2 className="text-[5vw] font-extrabold leading-none mt-[.4vw] bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">
+                ROUND {roundSplash.round} / {roundSplash.rounds}
+              </h2>
+            </div>
+          </div>
+        )}
         <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || spyVote || tvMode ? 'w-full' : ''}`}>{stage}</section>
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-50">
           {reacts.map(r => (
@@ -563,10 +622,10 @@ export default function TVView() {
               <h2 className="text-[1.6vw] font-extrabold leading-tight">Players Joined ({s.players.length}/{s.maxPlayers})</h2>
               <p className="text-[1vw] text-white/60">Scan the QR code to join.</p>
             </div>
-            <div className="grid grid-cols-3 gap-[.65vw] content-start overflow-y-auto">
+            <div className="grid grid-cols-3 gap-[.65vw] content-start overflow-y-auto flex-1">
               {s.players.map(p => (
                 <div key={p.id} className={`pop-in relative flex flex-col items-center rounded-2xl bg-white/8 border border-white/12 py-[.65vw] px-[.3vw] ${p.online ? '' : 'opacity-40'}`}>
-                  <Avatar id={p.avatar} className="w-[4.2vw] h-[4.2vw]" />
+                  <Avatar id={p.avatar} frame={p.frame} className="w-[4.2vw] h-[4.2vw]" />
                   {p.mood && <span className="absolute top-[.25vw] left-[.4vw] text-[1.3vw] leading-none">{p.mood}</span>}
                   {p.id === s.hostId && <CrownIcon className="absolute top-[.25vw] right-[.4vw] w-[1.6vw]" />}
                   <p className="text-[1.15vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
@@ -581,6 +640,21 @@ export default function TVView() {
                   <span className="mt-[.3vw]">Open Seat</span>
                 </div>))}
             </div>
+            {s.hallOfFame?.topScores?.length > 0 && (
+              <div className="mt-[.6vw] pt-[.6vw] border-t border-white/10 shrink-0">
+                <p className="text-[.85vw] font-extrabold uppercase tracking-wider text-amber-300 mb-[.3vw] flex items-center gap-[.3vw]">
+                  <Trophy className="w-[.9vw] h-[.9vw]" /> Hall of Fame
+                  {s.hallOfFame.fastestGuess && <span className="ml-auto text-white/55 font-bold normal-case">⚡ {s.hallOfFame.fastestGuess.name} ({s.hallOfFame.fastestGuess.secs}s)</span>}
+                </p>
+                <div className="flex flex-wrap gap-[.35vw]">
+                  {s.hallOfFame.topScores.slice(0, 3).map((entry, idx) => (
+                    <span key={idx} className="rounded-full bg-amber-400/10 border border-amber-300/25 px-[.6vw] py-[.15vw] text-[.85vw] font-bold text-amber-100">
+                      #{idx + 1} {entry.name} · {entry.score.toLocaleString()}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </aside>)}
         {!tvMode && !lobby && !over && !voting && !relay && !spyVote && (
           <aside className="relative w-[29%] shrink-0 min-h-0 overflow-hidden rounded-3xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col gap-[.6vw] text-[1.25vw]">
@@ -620,7 +694,7 @@ export default function TVView() {
                 </span>
               )}
               <div className="relative">
-                <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : p.id === leaderId ? 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]' : ''}`} />
+                <Avatar id={p.avatar} frame={p.frame} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : p.id === leaderId ? 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]' : ''}`} />
                 {p.id === leaderId && <span className="absolute top-[-1.1vw] left-1/2 -translate-x-1/2 text-[1.1vw] leading-none">👑</span>}
                 {p.id === s.hostId && <CrownIcon className="absolute top-[-0.9vw] left-[-0.6vw] w-[1.7vw]" />}
                 {(p.id === s.drawerId || p.id === s.coDrawerId) && <span className="absolute bottom-[-0.2vw] right-[-0.6vw] grid place-items-center w-[1.7vw] h-[1.7vw] rounded-full bg-orange-500"><PencilIcon className="w-[1vw]" /></span>}

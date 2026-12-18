@@ -57,6 +57,16 @@ try {
   assert.ok((await emit(p2, 'word:remove', { word: 'TestWord' })).error, 'Non-host cannot remove custom words');
   assert.ok((await emit(p1, 'word:remove', { word: 'TestWord' })).ok, 'Host can remove a custom word');
 
+  assert.ok((await emit(p1, 'room:lock', { locked: true })).locked, 'Host can lock the room');
+  const blockedJoin = await emit(spectator, 'player:join', { code, name: 'Blocked', avatar: 4 });
+  assert.ok(blockedJoin.error, 'Locked room rejects new joins');
+  assert.equal((await emit(p1, 'room:lock', { locked: false })).locked, false, 'Host can unlock the room');
+
+  const kickedEv = new Promise(resolve => spectator.once('kicked', resolve));
+  await emit(spectator, 'player:join', { code, name: 'TempGuest', avatar: 5 });
+  assert.ok((await emit(p1, 'player:kick', { targetId: (await new Promise(res => p1.once('state:sync', st => res(st.players.find(q => q.name === 'TempGuest')?.id)))) })).ok, 'Host can kick a player');
+  await kickedEv;
+
   let latestState;
   p1.on('state:sync', st => { latestState = st; });
   await emit(p1, 'player:ready', { ready: true });
