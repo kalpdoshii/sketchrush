@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
+import { Home as HomeIcon, KeyRound, Palette, Zap } from 'lucide-react';
 import TVView from './TVView.jsx';
 import MobileController from './MobileController.jsx';
 import { socket } from './socket.js';
@@ -35,7 +36,10 @@ function Home() {
     <main className="min-h-dvh grid place-content-center gap-5 p-5 text-center">
       <div>
         <p className="text-sm font-extrabold uppercase tracking-[.25em] text-orange-200">Draw it. Guess it. Laugh about it.</p>
-        <h1 className="mt-4 text-5xl font-extrabold"><span className="mr-2 text-4xl">🎨</span>SketchRush</h1>
+        <h1 className="mt-4 flex items-center justify-center gap-3 text-5xl font-extrabold">
+          <Palette className="h-10 w-10 text-orange-400" aria-hidden="true" />
+          <span className="bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">SketchRush</span>
+        </h1>
         <p className="mt-2 text-white/70">The drawing party game to play with your friends.</p>
       </div>
       <form onSubmit={quickPlay} className="mx-auto flex w-full max-w-md flex-col gap-3">
@@ -45,17 +49,22 @@ function Home() {
             setName(value);
             try { localStorage.setItem('sketchrush_name', value); } catch {}
           }} />
-        <button className="btn text-xl" disabled={!name.trim() || busy}>
-          {busy ? 'Finding players…' : '⚡ Quick Play'}
+        <button className="btn flex items-center justify-center gap-2 text-xl" disabled={!name.trim() || busy}>
+          <Zap className="h-5 w-5" aria-hidden="true" />
+          {busy ? 'Finding players…' : 'Quick Play'}
         </button>
       </form>
-      <a className="glass mx-auto w-full max-w-md p-3 font-extrabold" href="/tv">🏠 Create Private Room</a>
+      <a className="glass mx-auto flex w-full max-w-md items-center justify-center gap-2 p-3 font-extrabold hover:bg-white/12 transition" href="/tv">
+        <HomeIcon className="h-5 w-5 text-orange-300" aria-hidden="true" />
+        Create Private Room
+      </a>
       <form onSubmit={joinRoom} className="mx-auto flex w-full max-w-md gap-2">
         <input className="field min-w-0 flex-1 text-center uppercase tracking-widest" aria-label="Room code"
           placeholder="Room code" maxLength={4} value={code}
           onChange={e => setCode(e.target.value.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase())} />
-        <button className="glass px-4 font-extrabold disabled:opacity-40" disabled={code.length !== 4}>
-          🔑 Join Room
+        <button className="glass flex items-center gap-2 px-4 font-extrabold disabled:opacity-40" disabled={code.length !== 4}>
+          <KeyRound className="h-4 w-4 text-orange-300" aria-hidden="true" />
+          Join Room
         </button>
       </form>
       <button type="button" onClick={() => setShowHowToPlay(open => !open)}

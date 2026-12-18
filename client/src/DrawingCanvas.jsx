@@ -139,7 +139,19 @@ function drawStroke(c, s, maxPoints = Infinity, themeObj = THEMES.white) {
     c.shadowColor = s.color;
     c.beginPath();
     c.moveTo(mx(p0[0]), p0[1] * H);
-    for (let i = 0; i < count; i++) c.lineTo(mx(s.points[i][0]), s.points[i][1] * H);
+    if (count === 1) {
+      c.lineTo(mx(p0[0]), p0[1] * H);
+    } else if (count === 2) {
+      c.lineTo(mx(s.points[1][0]), s.points[1][1] * H);
+    } else {
+      for (let i = 1; i < count - 1; i++) {
+        const x0 = mx(s.points[i][0]), y0 = s.points[i][1] * H;
+        const x1 = mx(s.points[i + 1][0]), y1 = s.points[i + 1][1] * H;
+        c.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+      }
+      const last = s.points[count - 1];
+      c.lineTo(mx(last[0]), last[1] * H);
+    }
     c.stroke();
   };
   trace(false);
@@ -275,13 +287,24 @@ export default function DrawingCanvas({ brush, brushType = 'pen', theme = 'white
         c.fillStyle = grad;
         c.fillRect(0, 0, W, H);
       }
+      if (brush && mirror) {
+        c.save();
+        c.strokeStyle = theme === 'white' ? 'rgba(249, 115, 22, 0.35)' : 'rgba(251, 146, 60, 0.45)';
+        c.lineWidth = 2;
+        c.setLineDash([10, 10]);
+        c.beginPath();
+        c.moveTo(W / 2, 0);
+        c.lineTo(W / 2, H);
+        c.stroke();
+        c.restore();
+      }
       if (onInkChange && maxInk) onInkChange(Math.max(0, 1 - computeInkUsed(list) / maxInk));
     };
     const queue = () => { frame ||= requestAnimationFrame(paint); };
     paint();
     const off = subscribe(queue);
     return () => { off(); cancelAnimationFrame(frame); };
-  }, [replay, replaySpeed, customStrokes, themeObj.bg, themeObj.glow, fog, maxInk]);
+  }, [replay, replaySpeed, customStrokes, themeObj.bg, themeObj.glow, fog, maxInk, mirror, Boolean(brush), theme]);
 
   const point = e => {
     const b = ref.current.getBoundingClientRect();

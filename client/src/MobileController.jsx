@@ -1,4 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  Bot, Check, Circle, Copy, Download, Eraser, Flag, FlipHorizontal2, Flame,
+  Highlighter, Lightbulb, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
+  Redo2, Rocket, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square,
+  Timer, Trash2, Trophy, Undo2, Users, Zap,
+} from 'lucide-react';
 import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon, CrownIcon } from './Avatar.jsx';
 import { socket, useGame, useSeconds, useOnConnect } from './socket.js';
@@ -59,8 +65,8 @@ export default function MobileController({ initialCode }) {
   const [noBlanksMode, setNoBlanksMode] = useState(false);
   const [oneLineMode, setOneLineMode] = useState(false);
   const [showModes, setShowModes] = useState(false);
-  const [showPresets, setShowPresets] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [toolTray, setToolTray] = useState(null); // 'stamps' | 'shapes' | null
   const [graffiti, setGraffiti] = useState(false);
   const [inkLeft, setInkLeft] = useState(1);
   const [copied, setCopied] = useState(false);
@@ -215,7 +221,6 @@ export default function MobileController({ initialCode }) {
     setFogMode(false);
     setNoBlanksMode(false);
     setOneLineMode(false);
-    setShowPresets(false);
   };
   const lobbyRoster = (
     <section className="rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
@@ -265,8 +270,8 @@ export default function MobileController({ initialCode }) {
   };
   const inviteBtn = (
     <button type="button" onClick={copyInvite}
-      className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-orange-200">
-      {copied ? '✅ Invite Shared!' : '🔗 Share Invite'}
+      className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-orange-200">
+      {copied ? <><Check className="h-3.5 w-3.5 text-emerald-300" /> Invite Shared!</> : <><Share2 className="h-3.5 w-3.5" /> Share Invite</>}
     </button>
   );
   const copyRoomCode = async () => {
@@ -343,64 +348,78 @@ export default function MobileController({ initialCode }) {
     </div>
   );
   else if (s.phase === 'WAITING') body = host ? (
-    <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-2">
-      <Avatar id={me?.avatar} className="w-14 h-14 mx-auto" />
-      <h2 className="text-2xl font-bold">You’re the host</h2>
-      {lobbyRoster}
-      <div className="flex gap-2">
-        <button type="button" onClick={copyRoomCode} className="glass flex-1 py-2 text-sm font-extrabold">
-          {codeCopied ? '✅ Copied!' : `📋 Copy code ${s.code}`}
-        </button>
-        <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
-          className={`rounded-2xl border px-3 py-2 text-sm font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
-          {me?.ready ? '✓ Ready' : '⌛ Not Ready'}
-        </button>
-      </div>
-      <div className="flex gap-2">{[1, 2, 3].map(n => (
-        <button key={n} onClick={() => setRounds(n)} className={`flex-1 text-xl rounded-2xl border py-1 ${rounds === n ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>))}</div>
-      <section className="rounded-2xl border border-white/10 bg-black/20 p-2 text-left">
-        <p className="px-1 text-[11px] font-extrabold uppercase tracking-wide text-white/50">🎮 Game mode</p>
-        <div className="mt-1 flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="font-extrabold text-orange-200">{modeDetails[activeMode][0]}</p>
-            <p className="text-xs text-white/65">{modeDetails[activeMode][1]}</p>
+    <div className="flex-1 min-h-0 overflow-y-auto w-full text-center space-y-2.5 py-1">
+      <div className="glass p-3 space-y-2.5 text-left">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Avatar id={me?.avatar} className="w-10 h-10 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold leading-tight truncate">You’re the Host! · Players {count}/{s.maxPlayers}</h2>
+              <p className={`text-xs font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-white/60'}`}>
+                {allReady && count >= 2 ? '🎉 Everyone is ready!' : 'Waiting for every player to be ready.'}
+              </p>
+            </div>
           </div>
-          <button type="button" aria-expanded={showPresets} aria-controls="game-mode-options"
-            onClick={() => setShowPresets(open => !open)}
-            className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold">
-            {showPresets ? 'Close ▲' : 'Change ▾'}
+          <button type="button" onClick={() => socket.emit('player:ready', { ready: !me?.ready })}
+            className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold ${me?.ready ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/10 text-white/70'}`}>
+            {me?.ready ? '✓ Ready' : '⌛ Ready?'}
           </button>
         </div>
-        {showPresets && (
-          <div id="game-mode-options" className="mt-2 grid gap-1.5 sm:grid-cols-2">
-            {Object.entries(modeDetails).map(([mode, [label, description]]) => (
-              <button key={mode} type="button" onClick={() => selectPreset(mode)}
-                aria-pressed={activeMode === mode}
-                className={`rounded-xl border p-2 text-left ${activeMode === mode ? 'border-orange-300 bg-orange-500/20' : 'border-white/10 bg-white/5'}`}>
-                <span className="block text-sm font-extrabold">{label}</span>
-                <span className="block text-xs text-white/60">{description}</span>
+
+        <div>
+          <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wide text-white/55">Rounds</p>
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-black/30 p-1 border border-white/10">
+            {[1, 2, 3].map(n => (
+              <button key={n} type="button" onClick={() => setRounds(n)}
+                className={`rounded-xl py-1.5 text-xs font-extrabold transition ${rounds === n ? 'bg-white/20 text-white shadow' : 'text-white/60 hover:text-white'}`}>
+                {n} {n === 1 ? 'Round' : 'Rounds'}
               </button>
             ))}
           </div>
-        )}
-      </section>
+        </div>
+
+        <div>
+          <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wide text-white/55">Game Mode</p>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['classic', 'Classic', Palette],
+              ['chaos', 'Party Chaos', Flame],
+              ['team', 'Team Co-Op', Users],
+              ['relay', 'Relay', Zap],
+              ['speed', 'Speed', Timer],
+            ].map(([mode, label, Icon]) => (
+              <button key={mode} type="button" onClick={() => selectPreset(mode)} aria-pressed={activeMode === mode}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold transition ${activeMode === mode ? `${GLOW} bg-orange-500/25 text-orange-100` : 'border-white/15 bg-white/8 text-white/75'}`}>
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-white/65">{modeDetails[activeMode][1]}</p>
+        </div>
+
+        <div className="flex gap-2 pt-0.5">
+          <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
+            className="inline-flex items-center gap-1.5 rounded-2xl border border-white/20 bg-white/10 px-3 py-2.5 text-xs font-extrabold disabled:opacity-40">
+            <Bot className="h-4 w-4" /> +Bot
+          </button>
+          <button type="button" className="btn flex-1 py-2.5 text-lg tracking-wide uppercase" disabled={count < 2 || !allReady}
+            onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
+            Start Game
+          </button>
+        </div>
+      </div>
+
+      {lobbyRoster}
       <div className="flex gap-2">
-        <button type="button" onClick={() => socket.emit('bot:add')} disabled={count >= s.maxPlayers}
-          className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold disabled:opacity-40">
-          🤖 +Bot
+        <button type="button" onClick={copyRoomCode} className="glass flex flex-1 items-center justify-center gap-1.5 py-2 text-xs font-extrabold">
+          {codeCopied ? <><Check className="h-3.5 w-3.5 text-emerald-300" /> Copied!</> : <><Copy className="h-3.5 w-3.5" /> Copy {s.code}</>}
         </button>
-        <button className="btn flex-1 py-3 text-xl" disabled={count < 2 || !allReady}
-          onClick={() => { relayRef.current = []; socket.emit('game:start', { rounds, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
-          Start Game
+        <button type="button" onClick={() => setShowModes(v => !v)}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 py-2 px-3 text-xs font-bold text-white/80">
+          <SlidersHorizontal className="h-3.5 w-3.5" /> {showModes ? 'Hide Custom' : 'Customize'}
         </button>
       </div>
-      <p className={`text-xs font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-white/60'}`}>
-        {allReady && count >= 2 ? '🎉 Everyone is ready!' : 'Waiting for every player to be ready.'}
-      </p>
-      <button type="button" onClick={() => setShowModes(v => !v)}
-        className="w-full rounded-2xl border border-white/15 bg-white/10 py-1.5 px-3 text-xs font-bold text-white/80">
-        {showModes ? '▲ Hide Custom Modes' : '⚙️ Customize Modes'}
-      </button>
       {showModes && (
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-1.5">
@@ -574,7 +593,35 @@ export default function MobileController({ initialCode }) {
   );
   else if (s.phase === 'GAME_OVER') body = (
     <div className="m-auto w-full max-h-full overflow-y-auto flex flex-col items-center gap-3 py-2 text-center">
-      {wait('Game over', `You finished #${rank} with ${me?.score} pts.`)}
+      <div className="glass w-full max-w-sm p-4 flex flex-col items-center gap-2.5">
+        <h2 className="text-2xl font-extrabold tracking-wide text-amber-200">GAME OVER! 🎉</h2>
+        <div className="relative">
+          <Avatar id={me?.avatar} className="w-20 h-20 ring-4 ring-amber-300/60" />
+          {rank === 1 && <CrownIcon className="w-8 h-8 absolute -top-4 left-1/2 -translate-x-1/2" />}
+        </div>
+        <div>
+          <p className="text-sm font-bold uppercase tracking-wider text-white/70">You finished #{rank}</p>
+          <p className="text-xl font-extrabold text-orange-300">with {me?.score} pts</p>
+        </div>
+        {s.bestTurn && (
+          <button type="button" onClick={() => downloadDrawingPng(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme)}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold">
+            <Download className="h-4 w-4 text-orange-300" /> Save Drawing of the Match
+          </button>
+        )}
+        {s.matchGallery?.length >= 2 && (
+          <button type="button" onClick={() => downloadCollagePng(s.matchGallery, [...s.players].sort((a, b) => b.score - a.score))}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold">
+            <Download className="h-4 w-4 text-amber-300" /> Save 2x2 Match Collage
+          </button>
+        )}
+        {host && (
+          <button className="btn flex w-full items-center justify-center gap-2 py-3 text-lg tracking-wide" onClick={() => socket.emit('game:again')}>
+            <Rocket className="h-5 w-5" /> PLAY AGAIN
+          </button>
+        )}
+        {host && <p className="text-[11px] text-white/60">Return to the lobby to choose another mode.</p>}
+      </div>
       {s.scoreBreakdown?.[s.you] && (
         <section className="w-full max-w-sm rounded-2xl border border-white/10 bg-black/25 p-3 text-left">
           <h3 className="mb-1 font-extrabold text-orange-200">Your score breakdown</h3>
@@ -592,21 +639,9 @@ export default function MobileController({ initialCode }) {
           {s.awards.fav && <span className="rounded-full bg-pink-500/15 px-3 py-1 text-pink-200">🎨 Crowd favorite: {s.awards.fav.name}</span>}
         </div>
       )}
-      {s.bestTurn && (
-        <button type="button" onClick={() => downloadDrawingPng(s.bestTurn.strokes, s.bestTurn.word, s.bestTurn.drawer, s.bestTurn.theme)}
-          className="rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-base font-bold">
-          🎨 Save Drawing of the Match
-        </button>
-      )}
-      {s.matchGallery?.length >= 2 && (
-        <button type="button" onClick={() => downloadCollagePng(s.matchGallery, [...s.players].sort((a, b) => b.score - a.score))}
-          className="rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-base font-bold">
-          📸 Save 2x2 Match Collage
-        </button>
-      )}
-      {host && <button className="btn w-full max-w-sm py-3 text-xl" onClick={() => socket.emit('game:again')}>🔄 Play Again / Change Mode</button>}
-      {host && <p className="text-xs text-white/60">Return to the lobby to choose another mode.</p>}
-      <button type="button" className="rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold" onClick={leaveRoom}>🚪 Leave Room</button>
+      <button type="button" className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold" onClick={leaveRoom}>
+        <LogOut className="h-4 w-4" /> Leave Room
+      </button>
     </div>);
   else if (s.phase === 'TURN_REVEAL') body = (
     <div className="m-auto w-full flex flex-col items-center gap-4 text-center">
@@ -677,18 +712,18 @@ export default function MobileController({ initialCode }) {
       : (activeTheme !== 'white' && color === '#111111' ? '#ffffff' : color);
     const eraserColor = (THEMES[activeTheme] || THEMES.white).bg;
     body = (
-    <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-start gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-lg truncate">Draw: <b>{s.word}</b></p>
+    <div className="flex-1 min-h-0 flex flex-col justify-between gap-1.5">
+      <div className="shrink-0 flex items-center justify-between gap-2">
+        <p className="rounded-xl border border-white/15 bg-white/10 px-3 py-1 text-sm truncate">Draw: <b className="text-orange-200">{s.word}</b></p>
         <div className="flex gap-1 shrink-0">
           {[['white', '⬜'], ['chalk', '🟩'], ['neon', '✨']].map(([t, ic]) => (
             <button key={t} type="button" onClick={() => { playThemeSwitch(); socket.emit('draw:theme', { theme: t }); }}
-              className={`px-2 py-0.5 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
+              className={`px-2 py-1 rounded-lg text-xs font-bold border ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
               {ic}
             </button>))}
-          <button type="button" onClick={() => socket.emit('turn:skip')}
-            className="px-2 py-0.5 rounded-lg text-xs font-bold border border-rose-400/40 bg-rose-500/20 text-rose-200">
-            🏳️
+          <button type="button" title="Skip turn" aria-label="Skip turn" onClick={() => socket.emit('turn:skip')}
+            className="px-2 py-1 rounded-lg text-xs font-bold border border-rose-400/40 bg-rose-500/20 text-rose-200 flex items-center">
+            <Flag className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -709,100 +744,137 @@ export default function MobileController({ initialCode }) {
       {s.oneLineMode && (
         <p className="text-center text-xs font-extrabold text-sky-300">〰️ One-Line Mode: Draw in 1 continuous stroke! (↩ to retry)</p>
       )}
-      <DrawingCanvas className="w-full max-w-[52dvh] mx-auto" brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
-        onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
-        mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
-        maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
-        flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
-        brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
+      <div className="flex-1 min-h-0 flex items-center justify-center">
+        <DrawingCanvas fit brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
+          onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
+          mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
+          maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
+          flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
+          brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
+      </div>
       <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-1.5 text-xs font-bold text-white/80">
         <span>Brush size</span>
         <input aria-label="Brush size" className="flex-1 accent-orange-400" type="range" min="0.004" max="0.08" step="0.002"
           value={size} onChange={e => setSize(Number(e.target.value))} />
-        <span className="w-10 text-right tabular-nums">{Math.round(size * 1200)}px</span>
+        <span className="grid h-6 w-6 place-items-center shrink-0">
+          <span className="rounded-full border border-white/40 transition-all"
+            style={{
+              width: `${Math.max(4, Math.min(22, Math.round(size * 280)))}px`,
+              height: `${Math.max(4, Math.min(22, Math.round(size * 280)))}px`,
+              background: eraser ? eraserColor : activeColor === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : activeColor,
+            }} />
+        </span>
+        <span className="w-9 text-right tabular-nums">{Math.round(size * 1200)}px</span>
       </label>
       <section aria-label="Drawing colors" className="space-y-1">
-        <p className="px-1 text-xs font-extrabold uppercase tracking-wide text-white/60">Colors</p>
-        <div className="grid grid-cols-9 gap-1 px-0.5">{palette.map(c => (
+        <div className="grid grid-cols-10 gap-1 px-0.5">{palette.map(c => (
           <button key={c} type="button" aria-label={`Color ${c}`} aria-pressed={!eraser && !stamp && activeColor === c} onClick={() => { setColor(c); setEraser(false); setStamp(null); setEyedropper(false); }}
             style={{ background: c === 'rainbow' ? 'conic-gradient(#ef4444,#facc15,#22c55e,#3b82f6,#a855f7,#ef4444)' : c }}
-            className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+            className={`aspect-square rounded-full border-2 ${!eraser && !stamp && activeColor === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}
+          {!isGray && (
+            <label title="Custom color" aria-label="Custom color"
+              className={`relative aspect-square rounded-full border-2 overflow-hidden cursor-pointer ${!eraser && !stamp && !palette.includes(activeColor) ? `${GLOW} scale-110` : 'border-white/30'}`}
+              style={{ background: !palette.includes(activeColor) ? activeColor : 'radial-gradient(circle, #fff 10%, #fb923c 55%, #a855f7 100%)' }}>
+              <input type="color" className="absolute inset-0 opacity-0 cursor-pointer"
+                value={activeColor.startsWith('#') ? activeColor : '#fb923c'}
+                onChange={e => { setColor(e.target.value); setEraser(false); setStamp(null); setEyedropper(false); }} />
+            </label>
+          )}
+        </div>
       </section>
-      <section aria-label="Drawing tools" className="space-y-1.5">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-extrabold uppercase tracking-wide text-white/60">Tools</span>
-          <button type="button" aria-expanded={showAdvancedTools} aria-controls="advanced-drawing-tools"
-            onClick={() => setShowAdvancedTools(open => !open)}
-            className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-bold text-orange-200">
-            {showAdvancedTools ? 'Hide advanced tools ▲' : 'Advanced tools ▾'}
-          </button>
-        </div>
-        <div className="grid grid-cols-5 gap-1.5">
-          <button type="button" aria-label="Pencil" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free'}
-            onClick={() => { setBrushType('pen'); setShape('free'); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); }}
-            className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free')} h-auto min-h-11 gap-0.5 py-1`}>
-            <span>✏️</span><span className="text-[10px]">Pencil</span>
-          </button>
-          <button type="button" aria-label="Eraser" aria-pressed={eraser}
-            onClick={() => { setEraser(value => !value); setFillMode(false); setShape('free'); setStamp(null); setEyedropper(false); setBrushType('pen'); }}
-            className={`${tool(eraser)} h-auto min-h-11 gap-0.5 py-1`}>
-            <span>🧽</span><span className="text-[10px]">Eraser</span>
-          </button>
-          <button type="button" aria-label="Undo last stroke" onClick={() => socket.emit('draw:undo')}
-            className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
-            <span>↩</span><span className="text-[10px]">Undo</span>
-          </button>
-          <button type="button" aria-label="Redo stroke" onClick={() => socket.emit('draw:redo')}
-            className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
-            <span>↪</span><span className="text-[10px]">Redo</span>
-          </button>
-          <button type="button" aria-label="Clear canvas" onClick={() => {
-            if (window.confirm('Clear the whole drawing?')) socket.emit('draw:clear');
-          }} className={`${tool(false)} h-auto min-h-11 gap-0.5 py-1`}>
-            <span>🗑</span><span className="text-[10px]">Clear</span>
-          </button>
-        </div>
-        {showAdvancedTools && (
-          <div id="advanced-drawing-tools" className="space-y-2 rounded-2xl border border-white/10 bg-black/25 p-2">
-            <div>
-              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Brush styles</p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[['pen', '🖊️ Pencil'], ['spray', '💨 Spray'], ['marker', '🖍️ Marker']].map(([bt, label]) => (
-                  <button key={bt} type="button" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === bt}
-                    onClick={() => { setBrushType(bt); setFillMode(false); setStamp(null); setEraser(false); setEyedropper(false); }}
-                    className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === bt)} px-1 text-xs`}>{label}</button>))}
-              </div>
+      <section aria-label="Drawing tools" className="relative shrink-0 space-y-1.5">
+        {toolTray === 'stamps' && (
+          <div className="absolute bottom-full inset-x-0 mb-2 z-30 glass p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/60">Stamps</span>
+              <button type="button" onClick={() => setToolTray(null)} className="text-xs text-white/60 hover:text-white px-1">✕</button>
             </div>
-            <div>
-              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Shapes</p>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[['free', '✏️ Freehand'], ['line', '📏 Line'], ['circle', '⭕ Circle'], ['box', '⬜ Box']].map(([sh, label]) => (
-                  <button key={sh} type="button" aria-pressed={!fillMode && !eraser && !stamp && shape === sh}
-                    onClick={() => { setShape(sh); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); }}
-                    className={`${tool(!fillMode && !eraser && !stamp && shape === sh)} px-1 text-[10px]`}>{label}</button>))}
-              </div>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              <button type="button" aria-pressed={fillMode} className={`${tool(fillMode)} px-1 text-xs`}
-                onClick={() => { setFillMode(value => !value); setEraser(false); setStamp(null); setEyedropper(false); }}>🪣 Fill</button>
-              <button type="button" aria-pressed={mirror} className={`${tool(mirror)} px-1 text-xs`}
-                onClick={() => setMirror(value => !value)}>🪞 Mirror</button>
-              <button type="button" aria-label="Eyedropper" aria-pressed={eyedropper} className={tool(eyedropper)}
-                onClick={() => { setEyedropper(value => !value); setFillMode(false); setStamp(null); setEraser(false); }}>💧</button>
-              <button type="button" aria-label="Reveal a hint" disabled={s.hintUsed} className={`${tool(false)} px-1 text-xs disabled:opacity-40`}
-                onClick={() => socket.emit('hint:reveal')}>💡 Hint</button>
-            </div>
-            <div>
-              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-white/50">Stamps</p>
-              <div className="grid grid-cols-5 gap-1.5">
-                {STAMPS.map(em => (
-                  <button key={em} type="button" aria-label={`Stamp ${em}`} aria-pressed={stamp === em}
-                    onClick={() => { setStamp(value => value === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); }}
-                    className={tool(stamp === em)}>{em}</button>))}
-              </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {STAMPS.map(em => (
+                <button key={em} type="button" aria-label={`Stamp ${em}`} aria-pressed={stamp === em}
+                  onClick={() => { navigator.vibrate?.(12); setStamp(value => value === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); setToolTray(null); }}
+                  className={tool(stamp === em)}>{em}</button>))}
             </div>
           </div>
         )}
+
+        {toolTray === 'shapes' && (
+          <div id="advanced-drawing-tools" className="absolute bottom-full inset-x-0 mb-2 z-30 glass p-2.5 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/60">Shapes &amp; Brushes</span>
+              <button type="button" onClick={() => setToolTray(null)} className="text-xs text-white/60 hover:text-white px-1">✕</button>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[['free', 'Free', Pencil], ['line', 'Line', Minus], ['circle', 'Circle', Circle], ['box', 'Box', Square]].map(([sh, label, Icon]) => (
+                <button key={sh} type="button" aria-pressed={!fillMode && !eraser && !stamp && shape === sh}
+                  onClick={() => { navigator.vibrate?.(12); setShape(sh); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); setToolTray(null); }}
+                  className={`${tool(!fillMode && !eraser && !stamp && shape === sh)} flex items-center justify-center gap-1 px-1 text-[10px]`}>
+                  <Icon className="h-3.5 w-3.5" />{label}
+                </button>))}
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {[['pen', 'Pen', Pencil], ['spray', 'Spray', SprayCan], ['marker', 'Marker', Highlighter]].map(([bt, label, Icon]) => (
+                <button key={bt} type="button" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === bt}
+                  onClick={() => { navigator.vibrate?.(12); setBrushType(bt); setFillMode(false); setStamp(null); setEraser(false); setEyedropper(false); setToolTray(null); }}
+                  className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === bt)} flex items-center justify-center gap-1 px-1 text-[10px]`}>
+                  <Icon className="h-3.5 w-3.5" />{label}
+                </button>))}
+              <button type="button" aria-pressed={mirror} className={`${tool(mirror)} flex items-center justify-center gap-1 px-1 text-[10px]`}
+                onClick={() => { navigator.vibrate?.(12); setMirror(value => !value); }}><FlipHorizontal2 className="h-3.5 w-3.5" />Mirror</button>
+              <button type="button" aria-label="Eyedropper" aria-pressed={eyedropper} className={tool(eyedropper)}
+                onClick={() => { navigator.vibrate?.(12); setEyedropper(value => !value); setFillMode(false); setStamp(null); setEraser(false); setToolTray(null); }}><Pipette className="h-4 w-4" /></button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-5 gap-1.5">
+          <button type="button" aria-label="Pencil" aria-pressed={!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free'}
+            onClick={() => { navigator.vibrate?.(10); setBrushType('pen'); setShape('free'); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); setToolTray(null); }}
+            className={`${tool(!fillMode && !stamp && !eraser && !eyedropper && brushType === 'pen' && shape === 'free')} h-auto min-h-11 gap-0.5 py-1`}>
+            <Pencil className="h-4 w-4" /><span className="text-[10px]">Pencil</span>
+          </button>
+          <button type="button" aria-label="Fill" aria-pressed={fillMode}
+            onClick={() => { navigator.vibrate?.(10); setFillMode(value => !value); setEraser(false); setStamp(null); setEyedropper(false); setToolTray(null); }}
+            className={`${tool(fillMode)} h-auto min-h-11 gap-0.5 py-1`}>
+            <PaintBucket className="h-4 w-4" /><span className="text-[10px]">Fill</span>
+          </button>
+          <button type="button" aria-label="Eraser" aria-pressed={eraser}
+            onClick={() => { navigator.vibrate?.(10); setEraser(value => !value); setFillMode(false); setShape('free'); setStamp(null); setEyedropper(false); setBrushType('pen'); setToolTray(null); }}
+            className={`${tool(eraser)} h-auto min-h-11 gap-0.5 py-1`}>
+            <Eraser className="h-4 w-4" /><span className="text-[10px]">Eraser</span>
+          </button>
+          <button type="button" aria-label="Stamps" aria-expanded={toolTray === 'stamps'} aria-pressed={Boolean(stamp) || toolTray === 'stamps'}
+            onClick={() => setToolTray(t => t === 'stamps' ? null : 'stamps')}
+            className={`${tool(Boolean(stamp) || toolTray === 'stamps')} h-auto min-h-11 gap-0.5 py-1`}>
+            <Sparkles className="h-4 w-4" /><span className="text-[10px]">Stamps</span>
+          </button>
+          <button type="button" aria-label="Shapes and styles" aria-expanded={toolTray === 'shapes'} aria-pressed={shape !== 'free' || brushType !== 'pen' || mirror || eyedropper || toolTray === 'shapes'}
+            onClick={() => setToolTray(t => t === 'shapes' ? null : 'shapes')}
+            className={`${tool(shape !== 'free' || brushType !== 'pen' || mirror || eyedropper || toolTray === 'shapes')} h-auto min-h-11 gap-0.5 py-1`}>
+            <Shapes className="h-4 w-4" /><span className="text-[10px]">Shapes</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+          <button type="button" aria-label="Undo last stroke" onClick={() => { navigator.vibrate?.(10); socket.emit('draw:undo'); }}
+            className="flex items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 py-1.5 text-xs font-bold text-white/85 active:scale-95">
+            <Undo2 className="h-3.5 w-3.5" /><span>Undo</span>
+          </button>
+          <button type="button" aria-label="Redo stroke" onClick={() => { navigator.vibrate?.(10); socket.emit('draw:redo'); }}
+            className="flex items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 py-1.5 text-xs font-bold text-white/85 active:scale-95">
+            <Redo2 className="h-3.5 w-3.5" /><span>Redo</span>
+          </button>
+          <button type="button" aria-label="Clear canvas" onClick={() => {
+            if (window.confirm('Clear the whole drawing?')) { navigator.vibrate?.(20); socket.emit('draw:clear'); }
+          }} className="flex items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 py-1.5 text-xs font-bold text-white/85 active:scale-95">
+            <Trash2 className="h-3.5 w-3.5" /><span>Clear</span>
+          </button>
+          <button type="button" aria-label="Reveal a hint" disabled={s.hintUsed}
+            onClick={() => { navigator.vibrate?.(15); socket.emit('hint:reveal'); }}
+            className="flex items-center justify-center gap-1 rounded-xl border border-amber-400/25 bg-amber-500/15 py-1.5 text-xs font-bold text-amber-200 disabled:opacity-35 active:scale-95">
+            <Lightbulb className="h-3.5 w-3.5" /><span>Hint</span>
+          </button>
+        </div>
       </section>
     </div>);
   }
@@ -815,7 +887,20 @@ export default function MobileController({ initialCode }) {
             🕵️ You’re the SPY! Decoy: {s.decoyWord}
           </p>
         )}
-        <p className="font-mono text-3xl whitespace-pre-wrap tracking-[.25em]">{s.blanks}</p>
+        {s.blanks && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+            {s.blanks === '???' ? (
+              <span className="rounded-xl bg-purple-500/30 border border-purple-300/40 px-3 py-1 font-mono text-2xl font-extrabold text-purple-200">???</span>
+            ) : [...s.blanks].map((ch, idx) => ch === ' ' ? (
+              <span key={idx} className="w-2.5" />
+            ) : (
+              <span key={`${idx}-${ch}`}
+                className={`grid place-items-center min-w-7 h-9 rounded-lg px-1 font-mono text-xl font-extrabold uppercase ${ch === '_' ? 'bg-white/10 border border-white/15 text-white/40' : 'tile-flip bg-amber-400/20 border border-amber-300/50 text-amber-200 shadow-sm'}`}>
+                {ch === '_' ? '' : ch}
+              </span>
+            ))}
+          </div>
+        )}
           {s.hints?.length > 0 && (
             <p className="text-xs font-bold text-amber-200">
               💡 Hint: {s.hints.map(hint => `letter ${hint.position} is ${hint.letter}`).join(' · ')}
@@ -906,6 +991,14 @@ export default function MobileController({ initialCode }) {
         </form>)}
     </div>);
 
+  const totalSecs = s.phase === 'WORD_SELECTION' ? 12
+    : s.phase === 'DRAWING' ? (s.suddenDeath ? 20 : s.speedMode ? 25 : s.blitz ? 30 : 60)
+    : s.phase === 'ART_VOTE' ? 12
+    : s.phase === 'SPY_VOTE' ? 10
+    : s.phase === 'RELAY_DRAW' ? 35
+    : s.phase === 'RELAY_GUESS' || s.phase === 'RELAY_REVEAL' ? 20
+    : 0;
+
   return (
     <main className="h-dvh overflow-hidden flex flex-col p-3 gap-2 select-none">
       <header className="glass flex items-center justify-between px-3 py-1.5 font-bold">
@@ -926,15 +1019,15 @@ export default function MobileController({ initialCode }) {
           <span aria-label={socketConnected ? 'Connected' : 'Reconnecting'} title={socketConnected ? 'Connected' : 'Reconnecting'}
             className={`h-2.5 w-2.5 rounded-full ${socketConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
           {s.blitz && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-extrabold">🔥 2X</span>}
-          {['DRAWING', 'WORD_SELECTION'].includes(s.phase) && `${secs}s  |  `}{me?.score} pts
+          {totalSecs > 0 && `${secs}s  |  `}{me?.score} pts
         </span>
       </header>
-      {['DRAWING', 'WORD_SELECTION'].includes(s.phase) && (
+      {totalSecs > 0 && (
         <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-white/10" role="progressbar"
-          aria-label="Time remaining" aria-valuemin={0} aria-valuemax={s.phase === 'WORD_SELECTION' ? 12 : s.suddenDeath ? 20 : s.blitz ? 30 : 60}
+          aria-label="Time remaining" aria-valuemin={0} aria-valuemax={totalSecs}
           aria-valuenow={secs}>
           <div className={`h-full transition-[width] duration-300 ${secs <= 10 ? 'bg-rose-500' : secs <= 20 ? 'bg-amber-400' : 'bg-emerald-400'}`}
-            style={{ width: `${Math.min(100, Math.max(0, secs / (s.phase === 'WORD_SELECTION' ? 12 : s.suddenDeath ? 20 : s.blitz ? 30 : 60) * 100))}%` }} />
+            style={{ width: `${Math.min(100, Math.max(0, (secs / totalSecs) * 100))}%` }} />
         </div>
       )}
       {!socketConnected && <p role="status" className="rounded-lg bg-amber-500/20 px-3 py-1 text-center text-xs font-bold text-amber-200">Reconnecting…</p>}

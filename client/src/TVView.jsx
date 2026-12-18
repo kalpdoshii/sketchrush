@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { Copy, Flame, Link2, Maximize2, Mic, MicOff, Music, Palette, Plus, Settings, Share2, Snowflake, Trophy, Tv, Volume2, VolumeX, Zap } from 'lucide-react';
 import DrawingCanvas from './DrawingCanvas.jsx';
 import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
@@ -16,10 +17,13 @@ export default function TVView() {
   const [replaySpeed, setReplaySpeed] = useState(1);
   const [voiceOn, setVoiceOn] = useState(true);
   const [tvMode, setTvMode] = useState(() => localStorage.getItem('sketchrush_tv_mode') === 'true');
+  const [showSettings, setShowSettings] = useState(false);
   const [roomActionMessage, setRoomActionMessage] = useState('');
   const [correctAnnouncement, setCorrectAnnouncement] = useState(null);
   const [showCelebration, setShowCelebration] = useState(true);
+  const [scoreDeltas, setScoreDeltas] = useState({});
   const announcementCount = useRef(0);
+  const prevScores = useRef(new Map());
   const prev = useRef({ phase: null, correct: 0, players: 0, sec: null });
   const ms = useMsLeft(s?.deadline);
   useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
@@ -89,6 +93,24 @@ export default function TVView() {
     const timer = setTimeout(() => setCorrectAnnouncement(null), 2800);
     return () => clearTimeout(timer);
   }, [s]);
+  useEffect(() => {
+    if (!s?.players) return;
+    const gained = {};
+    for (const p of s.players) {
+      const old = prevScores.current.get(p.id);
+      if (old !== undefined && p.score > old) gained[p.id] = { diff: p.score - old, key: Date.now() + Math.random() };
+      prevScores.current.set(p.id, p.score);
+    }
+    if (Object.keys(gained).length) {
+      setScoreDeltas(d => ({ ...d, ...gained }));
+      const t = setTimeout(() => setScoreDeltas(d => {
+        const next = { ...d };
+        for (const id of Object.keys(gained)) if (next[id]?.key === gained[id].key) delete next[id];
+        return next;
+      }), 2000);
+      return () => clearTimeout(t);
+    }
+  }, [s?.players]);
 
   if (!s) return <p className="p-10 text-3xl">Connecting to server…</p>;
 
@@ -138,28 +160,27 @@ export default function TVView() {
 
   let stage;
   if (lobby) stage = (
-    <div className="h-full w-full flex items-center justify-center gap-[2vw] px-[1.5vw]">
-      <div className="w-[25%] shrink-0 flex flex-col items-center gap-[.6vw] text-center">
-        <div className="bg-white p-[.8vw] rounded-3xl"><QRCodeSVG value={url} className="w-[12vw] h-[12vw]" /></div>
-        <p className="text-[1.35vw] font-extrabold text-orange-200">📱 Scan to join with your phone</p>
-        <p className="text-[1vw] text-white/65">No app installation required</p>
+    <div className="h-full w-full flex items-center justify-center gap-[1.6vw] px-[1vw]">
+      <div className="w-[29%] shrink-0 rounded-3xl bg-black/40 border border-orange-300/25 shadow-[0_0_40px_rgba(251,146,60,.18)] p-[1.5vw] flex flex-col items-center gap-[.8vw] text-center">
+        <div className="bg-white p-[.85vw] rounded-2xl shadow-xl"><QRCodeSVG value={url} className="w-[12.5vw] h-[12.5vw]" /></div>
+        <p className="text-[1.4vw] font-extrabold tracking-wide text-white uppercase">Scan to Join</p>
+        <p className="text-[1.05vw] font-bold text-orange-300 truncate max-w-full">{window.location.host}/play/{s.code}</p>
+        <p className="text-[.95vw] text-white/65">
+          {s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'Host can start when everyone is ready'}
+        </p>
         <div className="flex flex-wrap justify-center gap-[.4vw]">
-          <button type="button" onClick={() => copyRoomValue(s.code)} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">📋 Copy code</button>
-          <button type="button" onClick={() => copyRoomValue(url)} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">🔗 Copy link</button>
-          <button type="button" onClick={shareRoom} className="rounded-full border border-white/15 bg-white/10 px-[.8vw] py-[.35vw] text-[.9vw] font-bold">Share</button>
+          <button type="button" onClick={() => copyRoomValue(s.code)} className="inline-flex items-center gap-[.35vw] rounded-full border border-white/15 bg-white/10 hover:bg-white/15 px-[.8vw] py-[.35vw] text-[.9vw] font-bold transition"><Copy className="w-[.9vw] h-[.9vw]" /> {s.code}</button>
+          <button type="button" onClick={() => copyRoomValue(url)} className="inline-flex items-center gap-[.35vw] rounded-full border border-white/15 bg-white/10 hover:bg-white/15 px-[.8vw] py-[.35vw] text-[.9vw] font-bold transition"><Link2 className="w-[.9vw] h-[.9vw]" /> Copy link</button>
+          <button type="button" onClick={shareRoom} className="inline-flex items-center gap-[.35vw] rounded-full border border-white/15 bg-white/10 hover:bg-white/15 px-[.8vw] py-[.35vw] text-[.9vw] font-bold transition"><Share2 className="w-[.9vw] h-[.9vw]" /> Share</button>
         </div>
-        {roomActionMessage && <p role="status" className="text-[.85vw] text-emerald-200">{roomActionMessage}</p>}
+        {roomActionMessage && <p role="status" className="text-[.85vw] text-emerald-300 font-bold">{roomActionMessage}</p>}
       </div>
-      <div className="w-[35%] min-w-0 text-center">
-          <h1 className="text-[4vw] font-extrabold leading-none">SketchRush</h1>
-          <p className="text-[6vw] leading-none font-extrabold tracking-widest text-orange-300">{s.code}</p>
-          <p className="mt-[.5vw] text-[1.2vw]">{s.players.length < 2 ? 'Scan to join. 2 players needed.' : 'The host can start when everyone is ready.'}</p>
-          {s.players.length < 2 && <p className="text-[1vw] text-white/60">Invite a friend to start the party.</p>}
-      </div>
-      <div className="w-[40%] shrink-0 flex flex-col gap-[.5vw] rounded-2xl bg-black/40 border border-white/15 p-[.8vw]">
-        <span className="text-[1.1vw] font-extrabold text-emerald-300 text-center">🎨 Lobby Graffiti Wall</span>
-        <span className="text-center text-[.95vw] text-white/70">{s.wallArtist ? `Latest doodle by ${s.wallArtist}` : 'Draw together while you wait'}</span>
-        <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
+      <div className="flex-1 min-w-0 flex flex-col gap-[.6vw] rounded-3xl bg-black/40 border border-white/15 p-[1.1vw] shadow-2xl">
+        <div className="flex items-center justify-between px-[.4vw]">
+          <span className="flex items-center gap-[.5vw] text-[1.2vw] font-extrabold text-white"><Palette className="w-[1.3vw] h-[1.3vw] text-orange-300" /> Lobby Graffiti Wall</span>
+          <span className="text-[.95vw] font-bold text-emerald-300">{s.wallArtist ? `Latest doodle by ${s.wallArtist}` : 'Draw together while you wait'}</span>
+        </div>
+        <div className="aspect-4/3 rounded-2xl overflow-hidden bg-white shadow-inner">
           <DrawingCanvas fit />
         </div>
       </div>
@@ -292,7 +313,7 @@ export default function TVView() {
 
           <div className="w-full max-w-[52vw] flex items-end justify-center gap-[2vw] pb-[.5vw]">
             {podium.map(({ idx, label, h, av, ring, bar }) => ranked[idx] && (
-              <div key={idx} className="pop-in flex-1 min-w-0 flex flex-col items-center">
+              <div key={idx} className="podium-rise flex-1 min-w-0 flex flex-col items-center" style={{ animationDelay: `${idx * 120}ms` }}>
                 {idx === 0 && <CrownIcon className="w-[4.2vw] mb-[-0.4vw] drop-shadow-[0_4px_12px_rgba(251,191,36,.6)]" />}
                 <div className={`rounded-full p-[.25vw] ${idx === 0 ? 'bg-amber-400/20' : ''}`}>
                   <Avatar id={ranked[idx].avatar} className={`${av} ${ring}`} />
@@ -348,8 +369,28 @@ export default function TVView() {
     );
   }
   else stage = (
-    <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center bg-black/30 p-2">
+    <div className="relative flex-1 min-h-0 h-full w-full flex items-center justify-center rounded-3xl bg-black/35 border border-white/10 p-3">
       <DrawingCanvas fit theme={s.theme} fog={Boolean(s.fogMode && s.phase === 'DRAWING')} replay={s.phase === 'TURN_REVEAL'} replaySpeed={replaySpeed} />
+      {s.phase === 'DRAWING' && (
+        <div className="absolute top-4 left-4 z-10 flex items-center gap-2.5 rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md px-3 py-1.5 shadow-xl">
+          {drawer && <Avatar id={drawer.avatar} className="w-[2.1vw] h-[2.1vw] ring-2 ring-orange-400/70" />}
+          <span className="text-[.95vw] font-bold text-white/70">{drawerLabel || 'Drawing'}</span>
+          {s.blanks && (
+            <div className="flex items-center gap-[.28vw] pl-[.2vw]">
+              {s.blanks === '???' ? (
+                <span className="rounded-lg bg-purple-500/30 border border-purple-300/40 px-[.6vw] py-[.1vw] font-mono text-[1.2vw] font-extrabold text-purple-200">???</span>
+              ) : [...s.blanks].map((ch, idx) => ch === ' ' ? (
+                <span key={idx} className="w-[.6vw]" />
+              ) : (
+                <span key={`${idx}-${ch}`}
+                  className={`grid place-items-center min-w-[1.65vw] h-[2vw] rounded-lg px-[.2vw] font-mono text-[1.25vw] font-extrabold uppercase ${ch === '_' ? 'bg-white/10 border border-white/15 text-white/40' : 'tile-flip bg-amber-400/20 border border-amber-300/50 text-amber-200 shadow-sm'}`}>
+                  {ch === '_' ? '' : ch}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {s.phase === 'DRAWING' && correctAnnouncement && (
         <div key={correctAnnouncement.id} className="pop-in absolute inset-x-0 top-[22%] z-20 mx-auto w-fit rounded-3xl border border-emerald-200/50 bg-emerald-600/95 px-[3vw] py-[1.2vw] text-center text-white shadow-2xl">
           <p className="text-[2.6vw] font-extrabold">🎉 {correctAnnouncement.name} GOT IT!</p>
@@ -411,66 +452,98 @@ export default function TVView() {
     </div>);
 
   return (
-    <main className={`h-screen w-screen overflow-hidden flex flex-col p-[1vw] gap-[1vw] ${tvMode ? 'tv-display-mode' : ''}`}>
-      <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.7vw] font-bold">
-        <span className="flex items-center gap-[1vw]">
-          {lobby || over ? 'SketchRush' : `Round ${s.round}/${s.rounds}  ·  Turn ${s.turn}/${s.turns}`}
+    <main className={`relative h-screen w-screen overflow-hidden flex flex-col p-[1vw] gap-[1vw] ${tvMode ? 'tv-display-mode' : ''}`}>
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className={`orb-drift absolute -top-[12vh] -left-[8vw] w-[42vw] h-[42vw] rounded-full blur-[90px] transition-colors duration-1000 ${urgent ? 'bg-rose-600/25' : s.blitz ? 'bg-orange-500/25' : over ? 'bg-amber-400/20' : 'bg-orange-600/15'}`} />
+        <div className={`orb-drift absolute -bottom-[15vh] -right-[8vw] w-[45vw] h-[45vw] rounded-full blur-[100px] transition-colors duration-1000 ${urgent ? 'bg-red-700/25' : s.teamMode ? 'bg-sky-500/20' : 'bg-fuchsia-700/15'}`} style={{ animationDelay: '-5s' }} />
+      </div>
+      <header className="relative overflow-hidden shrink-0 rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex justify-between items-center px-[1.5vw] py-[.7vw] pb-[1.1vw] text-[1.5vw] font-bold">
+        <span className="flex items-center gap-[.8vw] min-w-0">
+          {lobby || over ? (
+            <span className="flex items-center gap-[.6vw] text-[2vw] font-extrabold">
+              <Palette className="w-[2.1vw] h-[2.1vw] text-orange-400" />
+              <span className="bg-linear-to-r from-amber-200 via-orange-300 to-rose-300 bg-clip-text text-transparent">SketchRush</span>
+            </span>
+          ) : (
+            <span className="tracking-wide text-white/90">{relay ? 'RELAY MODE' : `ROUND ${s.round}/${s.rounds}  •  TURN ${s.turn}/${s.turns}`}</span>
+          )}
           {!lobby && !over && s.noBlanksMode && (
-            <span className="rounded-full bg-purple-500/80 px-[.7vw] py-[.15vw] text-[1.05vw] font-extrabold">
-              🙈 NO BLANKS
+            <span className="rounded-full bg-purple-500/80 px-[.7vw] py-[.15vw] text-[.95vw] font-extrabold">
+              NO BLANKS
             </span>
           )}
           {!lobby && !over && s.suddenDeath && (
-            <span className="rounded-full bg-linear-to-r from-amber-400 to-red-600 px-[.8vw] py-[.15vw] text-[1.15vw] font-extrabold animate-pulse">
-              ⚡ SUDDEN DEATH
+            <span className="inline-flex items-center gap-[.3vw] rounded-full bg-linear-to-r from-amber-400 to-red-600 px-[.8vw] py-[.15vw] text-[1vw] font-extrabold animate-pulse">
+              <Zap className="w-[1vw] h-[1vw]" /> SUDDEN DEATH
             </span>
           )}
           {!lobby && !over && !s.suddenDeath && s.blitz && (
-            <span className="rounded-full bg-linear-to-r from-orange-500 to-rose-600 px-[.8vw] py-[.15vw] text-[1.15vw] font-extrabold animate-pulse">
-              🔥 2X BLITZ
+            <span className="inline-flex items-center gap-[.3vw] rounded-full bg-linear-to-r from-orange-500 to-rose-600 px-[.8vw] py-[.15vw] text-[1vw] font-extrabold animate-pulse">
+              <Flame className="w-[1vw] h-[1vw]" /> 2X BLITZ
             </span>
           )}
         </span>
-        <span className="font-mono whitespace-pre tracking-[.3em] text-[2.6vw]">{s.blanks}</span>
-        <span className="flex items-center gap-[1.5vw]">
-          {total > 0 && <b className={`text-[2.8vw] tabular-nums ${urgent ? 'text-red-400' : 'text-orange-300'}`}>{secs}s</b>}
-          {s.spectatorCount > 0 && <span className="text-[1.2vw] text-amber-200">🍿{s.spectatorCount}</span>}
-          <span>Room {s.code}</span>
-          <button type="button" onClick={toggleTvMode} aria-pressed={tvMode} aria-label="Toggle TV display mode"
-            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.2vw] leading-none transition">
-            {tvMode ? '📺 TV Mode On' : '📺 TV Mode'}
+        <span className="flex items-center justify-center">
+          {total > 0 && <b className={`text-[2.6vw] leading-none tabular-nums ${urgent ? 'text-red-400 animate-pulse' : 'text-amber-300'}`}>{secs}s</b>}
+        </span>
+        <span className="flex items-center gap-[.6vw]">
+          {s.spectatorCount > 0 && <span className="text-[1.1vw] text-amber-200">🍿{s.spectatorCount}</span>}
+          <span className="rounded-xl border border-white/15 bg-white/10 px-[.9vw] py-[.25vw] text-[1.2vw] font-extrabold tracking-wider">ROOM {s.code}</span>
+          <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+            className={`rounded-xl bg-white/10 hover:bg-white/20 p-2 leading-none transition ${muted ? 'text-rose-300' : 'text-white'}`}>
+            {muted ? <VolumeX className="w-[1.3vw] h-[1.3vw]" /> : <Volume2 className="w-[1.3vw] h-[1.3vw]" />}
           </button>
-          {!tvMode && <button type="button" onClick={() => setVoiceOn(v => !v)} aria-label="Toggle voice announcer"
-            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
-            {voiceOn ? '🎙️' : '🎙️̸'}
-          </button>}
           {!tvMode && <button type="button" onClick={toggleFull} aria-label="Toggle fullscreen"
-            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
-            ⛶
+            className="rounded-xl bg-white/10 hover:bg-white/20 p-2 leading-none transition">
+            <Maximize2 className="w-[1.3vw] h-[1.3vw]" />
           </button>}
-          {!tvMode && <button type="button" onClick={toggleMusic} aria-label={musicOff ? 'Unmute music' : 'Mute music'}
-            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
-            {musicOff ? '🎵̸' : '🎵'}
-          </button>}
-          {!tvMode && <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            className="rounded-xl bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[1.4vw] leading-none transition">
-            {muted ? '🔇' : '🔊'}
-          </button>}
+          <button type="button" onClick={() => setShowSettings(v => !v)} aria-expanded={showSettings} aria-label="TV settings"
+            className={`rounded-xl p-2 leading-none transition ${showSettings ? 'bg-orange-500/30 text-orange-200 ring-1 ring-orange-400/50' : 'bg-white/10 hover:bg-white/20 text-white'}`}>
+            <Settings className="w-[1.3vw] h-[1.3vw]" />
+          </button>
         </span>
         {total > 0 && (
-          <div className="absolute inset-x-0 bottom-0 h-[.55vw] bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={secs}>
+          <div className="absolute inset-x-0 bottom-0 h-[.45vw] bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={secs}>
             <div className={`h-full ${urgent ? 'bg-red-500 animate-pulse' : 'bg-linear-to-r from-orange-400 to-rose-500'}`} style={{ width: `${pct}%` }} />
           </div>)}
       </header>
 
-      {s.teamMode && !lobby && !over && (
-        <div className="shrink-0 flex items-center gap-[1vw] px-[1vw] text-[1.1vw] font-extrabold">
-          <span className="text-orange-300">🔥 Blaze {blazeScore}</span>
-          <div className="flex-1 h-[.7vw] rounded-full bg-sky-500/40 overflow-hidden flex">
-            <div className="h-full bg-linear-to-r from-orange-400 to-rose-500 transition-all duration-300"
-              style={{ width: `${blazeScore + frostScore === 0 ? 50 : (blazeScore / (blazeScore + frostScore)) * 100}%` }} />
+      {showSettings && (
+        <div className="fixed top-[5.2vw] right-[1.5vw] z-50 w-[19vw] glass p-[1vw] space-y-[.5vw] text-[1vw] font-bold">
+          <div className="flex items-center justify-between border-b border-white/10 pb-[.4vw]">
+            <span className="text-white/70 uppercase tracking-wider text-[.85vw]">TV Settings</span>
+            <button type="button" onClick={() => setShowSettings(false)} className="text-white/50 hover:text-white text-[.9vw]">✕</button>
           </div>
-          <span className="text-sky-300">{frostScore} Frost ❄️</span>
+          <button type="button" onClick={toggleTvMode} className="w-full flex items-center justify-between rounded-xl bg-white/8 hover:bg-white/15 px-[.8vw] py-[.5vw] transition">
+            <span className="flex items-center gap-[.5vw]"><Tv className="w-[1.1vw] h-[1.1vw] text-orange-300" /> TV Display Mode</span>
+            <span className={tvMode ? 'text-emerald-300' : 'text-white/40'}>{tvMode ? 'ON' : 'OFF'}</span>
+          </button>
+          <button type="button" onClick={() => setVoiceOn(v => !v)} className="w-full flex items-center justify-between rounded-xl bg-white/8 hover:bg-white/15 px-[.8vw] py-[.5vw] transition">
+            <span className="flex items-center gap-[.5vw]">{voiceOn ? <Mic className="w-[1.1vw] h-[1.1vw] text-orange-300" /> : <MicOff className="w-[1.1vw] h-[1.1vw] text-white/40" />} Voice Announcer</span>
+            <span className={voiceOn ? 'text-emerald-300' : 'text-white/40'}>{voiceOn ? 'ON' : 'OFF'}</span>
+          </button>
+          <button type="button" onClick={toggleMusic} className="w-full flex items-center justify-between rounded-xl bg-white/8 hover:bg-white/15 px-[.8vw] py-[.5vw] transition">
+            <span className="flex items-center gap-[.5vw]"><Music className="w-[1.1vw] h-[1.1vw] text-orange-300" /> Background Music</span>
+            <span className={!musicOff ? 'text-emerald-300' : 'text-white/40'}>{!musicOff ? 'ON' : 'OFF'}</span>
+          </button>
+          <button type="button" onClick={toggleMute} className="w-full flex items-center justify-between rounded-xl bg-white/8 hover:bg-white/15 px-[.8vw] py-[.5vw] transition">
+            <span className="flex items-center gap-[.5vw]">{muted ? <VolumeX className="w-[1.1vw] h-[1.1vw] text-rose-300" /> : <Volume2 className="w-[1.1vw] h-[1.1vw] text-orange-300" />} Sound Effects</span>
+            <span className={!muted ? 'text-emerald-300' : 'text-white/40'}>{!muted ? 'ON' : 'OFF'}</span>
+          </button>
+        </div>
+      )}
+
+      {s.teamMode && !lobby && !over && (
+        <div className="shrink-0 flex items-center gap-[.8vw] px-[.2vw] text-[1.1vw] font-extrabold">
+          <div className="flex-1 flex items-center justify-between rounded-xl bg-linear-to-r from-orange-500/80 to-amber-500/40 border border-orange-300/30 px-[1vw] py-[.3vw]">
+            <span className="inline-flex items-center gap-[.4vw] text-white"><Flame className="w-[1.2vw] h-[1.2vw]" /> TEAM BLAZE</span>
+            <span className="text-[1.4vw] tabular-nums text-white">{blazeScore}</span>
+          </div>
+          <span className="text-white/60 text-[1vw] px-[.3vw]">VS</span>
+          <div className="flex-1 flex items-center justify-between rounded-xl bg-linear-to-l from-sky-500/80 to-blue-500/40 border border-sky-300/30 px-[1vw] py-[.3vw]">
+            <span className="text-[1.4vw] tabular-nums text-white">{frostScore}</span>
+            <span className="inline-flex items-center gap-[.4vw] text-white">TEAM FROST <Snowflake className="w-[1.2vw] h-[1.2vw]" /></span>
+          </div>
         </div>
       )}
 
@@ -485,48 +558,67 @@ export default function TVView() {
             </div>))}
         </div>
         {lobby && (
-          <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col">
-            <h2 className="text-[1.8vw] font-extrabold mb-[.8vw]">Players Joined ({s.players.length}/{s.maxPlayers})</h2>
-            {!s.players.length && <p className="text-[1.5vw] opacity-60">Scan the QR code to join.</p>}
-            <div className="grid grid-cols-3 gap-[.7vw] content-start">
+          <aside className="w-[31%] shrink-0 min-h-0 overflow-hidden rounded-3xl bg-black/45 backdrop-blur-md border border-white/10 p-[1.1vw] flex flex-col">
+            <div className="mb-[.8vw]">
+              <h2 className="text-[1.6vw] font-extrabold leading-tight">Players Joined ({s.players.length}/{s.maxPlayers})</h2>
+              <p className="text-[1vw] text-white/60">Scan the QR code to join.</p>
+            </div>
+            <div className="grid grid-cols-3 gap-[.65vw] content-start overflow-y-auto">
               {s.players.map(p => (
-                <div key={p.id} className={`pop-in relative flex flex-col items-center rounded-2xl bg-white/10 border border-white/10 py-[.7vw] px-[.3vw] ${p.online ? '' : 'opacity-40'}`}>
-                  <Avatar id={p.avatar} className="w-[5vw] h-[5vw]" />
-                  {p.mood && <span className="absolute top-[.2vw] left-[.4vw] text-[1.5vw] leading-none">{p.mood}</span>}
-                  {p.id === s.hostId && <CrownIcon className="absolute top-[.2vw] right-[.4vw] w-[1.8vw]" />}
-                  <p className="text-[1.25vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
-                  <span className={`text-[.9vw] font-extrabold ${!p.online ? 'text-white/40' : p.ready || p.isBot ? 'text-emerald-300' : 'text-amber-200'}`}>
-                    {!p.online ? 'Offline' : p.ready || p.isBot ? '✓ Ready' : '⌛ Waiting'}
+                <div key={p.id} className={`pop-in relative flex flex-col items-center rounded-2xl bg-white/8 border border-white/12 py-[.65vw] px-[.3vw] ${p.online ? '' : 'opacity-40'}`}>
+                  <Avatar id={p.avatar} className="w-[4.2vw] h-[4.2vw]" />
+                  {p.mood && <span className="absolute top-[.25vw] left-[.4vw] text-[1.3vw] leading-none">{p.mood}</span>}
+                  {p.id === s.hostId && <CrownIcon className="absolute top-[.25vw] right-[.4vw] w-[1.6vw]" />}
+                  <p className="text-[1.15vw] font-bold max-w-full truncate leading-tight mt-[.3vw]">{p.name}</p>
+                  <span className={`mt-[.2vw] rounded-full px-[.6vw] py-[.1vw] text-[.8vw] font-extrabold ${!p.online ? 'bg-white/10 text-white/40' : p.ready || p.isBot ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
+                    {!p.online ? 'Offline' : p.ready || p.isBot ? 'READY' : 'WAITING'}
                   </span>
-                  {p.wins > 0 && <span className="text-[.9vw] font-extrabold text-amber-300">🏆 {p.wins}</span>}
+                  {p.wins > 0 && <span className="inline-flex items-center gap-[.2vw] text-[.85vw] font-extrabold text-amber-300 mt-[.15vw]"><Trophy className="w-[.85vw] h-[.85vw]" /> {p.wins}</span>}
                 </div>))}
               {Array.from({ length: Math.max(0, s.maxPlayers - s.players.length) }, (_, i) => (
-                <div key={`open-${i}`} className="animate-pulse flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 py-[.7vw] px-[.3vw] text-[.9vw] text-white/35">
-                  <span className="grid h-[5vw] w-[5vw] place-items-center rounded-full bg-white/5 text-[2vw]">+</span>
-                  <span className="mt-[.3vw]">Open seat</span>
+                <div key={`open-${i}`} className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] py-[.65vw] px-[.3vw] text-[.85vw] text-white/35">
+                  <span className="grid h-[4.2vw] w-[4.2vw] place-items-center rounded-full bg-white/5"><Plus className="w-[1.6vw] h-[1.6vw]" /></span>
+                  <span className="mt-[.3vw]">Open Seat</span>
                 </div>))}
             </div>
           </aside>)}
         {!tvMode && !lobby && !over && !voting && !relay && !spyVote && (
-          <aside className="w-[30%] shrink-0 min-h-0 overflow-hidden rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col justify-end gap-[.5vw] text-[1.4vw]">
-            {!s.feed.length && <p className="opacity-60">Guesses appear here.</p>}
-            {s.feed.map(f => f.ok ? (
-              <div key={f.key} className="pop-in shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-emerald-500 text-white font-bold rounded-full pl-[.4vw] pr-[1.2vw] py-[.3vw]">
-                <span className="grid place-items-center shrink-0 w-[2.2vw] h-[2.2vw] rounded-full bg-white/25"><CheckIcon className="w-[1.3vw]" /></span>
-                <span className="truncate">{f.fastest ? '⚡ ' : '🎉 '}{f.name} guessed it! +{f.points}</span>
+          <aside className="relative w-[29%] shrink-0 min-h-0 overflow-hidden rounded-3xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col gap-[.6vw] text-[1.25vw]">
+            <h2 className="text-[1vw] font-extrabold uppercase tracking-wider text-white/60 border-b border-white/10 pb-[.4vw] shrink-0">
+              Live Guesses &amp; Reactions
+            </h2>
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-end gap-[.5vw] pr-[2.2vw]">
+              {!s.feed.length && <p className="opacity-50 text-center my-auto text-[1.1vw]">Guesses appear here.</p>}
+              {s.feed.map(f => f.ok ? (
+                <div key={f.key} className="pop-in shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-emerald-500/90 text-white font-bold rounded-2xl pl-[.4vw] pr-[1vw] py-[.35vw] shadow-md">
+                  <span className="grid place-items-center shrink-0 w-[2vw] h-[2vw] rounded-full bg-white/25"><CheckIcon className="w-[1.2vw]" /></span>
+                  <span className="truncate">{f.fastest ? '⚡ ' : '🎉 '}{f.name} guessed it! +{f.points}</span>
+                </div>
+              ) : (
+                <div key={f.key} className="shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-white/8 border border-white/10 rounded-2xl pl-[.35vw] pr-[1vw] py-[.35vw]">
+                  <Avatar id={f.avatar} className="w-[2vw] h-[2vw]" />
+                  <span className="truncate"><b className="text-orange-200">{f.name}</b> <span className="text-white/90">{f.text}</span></span>
+                </div>))}
+            </div>
+            {reacts.length > 0 && (
+              <div className="pointer-events-none absolute right-[.6vw] bottom-[1vw] flex flex-col items-center gap-[.35vw]">
+                {reacts.slice(-5).map(r => (
+                  <span key={r.id} className="pop-in text-[1.7vw] leading-none drop-shadow">{r.emoji}</span>
+                ))}
               </div>
-            ) : (
-              <div key={f.key} className="shrink-0 self-start max-w-full flex items-center gap-[.6vw] bg-black/40 border border-white/10 rounded-full pl-[.3vw] pr-[1.2vw] py-[.3vw]">
-                <Avatar id={f.avatar} className="w-[2.2vw] h-[2.2vw]" />
-                <span className="truncate"><b>{f.name}</b>  {f.text}</span>
-              </div>))}
+            )}
           </aside>)}
       </div>
 
       {!lobby && !over && !voting && !relay && !spyVote && (
         <footer className="shrink-0 h-[min(15vh,8.4vw)] rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center gap-[.6vw] px-[.8vw]">
           {s.players.map(p => (
-            <div key={p.id} className={`flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center ${p.online ? '' : 'opacity-40'}`}>
+            <div key={p.id} className={`relative flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center rounded-2xl py-[.25vw] px-[.2vw] transition ${p.id === s.drawerId || p.id === s.coDrawerId ? 'bg-orange-500/12 ring-1 ring-orange-400/40' : ''} ${p.online ? '' : 'opacity-40'}`}>
+              {scoreDeltas[p.id] && (
+                <span key={scoreDeltas[p.id].key} className="score-delta pointer-events-none absolute -top-[1.6vw] z-20 rounded-full bg-emerald-500 px-[.55vw] py-[.08vw] text-[.95vw] font-extrabold text-white shadow-lg">
+                  +{scoreDeltas[p.id].diff}
+                </span>
+              )}
               <div className="relative">
                 <Avatar id={p.avatar} className={`w-[3.6vw] h-[3.6vw] ${p.id === s.drawerId || p.id === s.coDrawerId ? 'ring-orange-400 shadow-[0_0_14px_rgba(251,146,60,.9)]' : p.id === leaderId ? 'ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,.75)]' : ''}`} />
                 {p.id === leaderId && <span className="absolute -top-[1.1vw] left-1/2 -translate-x-1/2 text-[1.1vw] leading-none">👑</span>}
@@ -537,8 +629,8 @@ export default function TVView() {
                 {p.bet && !p.guessed && <span className="absolute -top-[.3vw] -left-[.7vw] text-[1.1vw] leading-none">🎯</span>}
                 {p.mood && !p.bet && <span className="absolute -top-[.4vw] -left-[.7vw] text-[1.2vw] leading-none">{p.mood}</span>}
               </div>
-              <p className="text-[1.1vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
-              <p className="text-[1.1vw] text-orange-300 font-extrabold leading-tight">{p.score}{p.wins > 0 ? ` · 🏆${p.wins}` : ''}</p>
+              <p className="text-[1.05vw] font-bold max-w-full truncate leading-tight mt-[.2vw]">{p.name}</p>
+              <p className="text-[1.05vw] text-orange-300 font-extrabold leading-tight">{p.score} pts{p.wins > 0 ? ` · 🏆${p.wins}` : ''}</p>
             </div>))}
         </footer>)}
     </main>
