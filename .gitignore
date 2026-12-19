@@ -16,3 +16,6 @@ build/
 Thumbs.db
 server/halloffame.json
 server/bot-cache.json
+server/sketchrush.db
+server/sketchrush.db-wal
+server/sketchrush.db-shm

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot, Check, CheckCircle2, Circle, Clock, Copy, Download, Eraser, Eye, Flag, FlipHorizontal2, Flame,
-  Gamepad2, Highlighter, KeyRound, Lightbulb, Lock, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
-  Redo2, Rocket, Send, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square,
-  Timer, Trash2, Trophy, Undo2, Unlock, Users, Video, X, Zap,
+  ArrowUpRight, Bot, Check, CheckCircle2, Circle, Clock, Copy, Download, Eraser, Eye, Flag, FlipHorizontal2, Flame,
+  Gamepad2, Grid3x3, Highlighter, KeyRound, Lightbulb, Lock, LogOut, Minus, PaintBucket, Palette, Pencil, Pipette,
+  Redo2, Rocket, Send, Share2, Shapes, SlidersHorizontal, Sparkles, SprayCan, Square, Star,
+  Timer, Trash2, Triangle, Trophy, Undo2, Unlock, Users, Video, X, Zap,
 } from 'lucide-react';
 import DrawingCanvas, { THEMES, downloadDrawingPng, downloadCollagePng, downloadReplayVideo } from './DrawingCanvas.jsx';
 import Avatar, { AVATAR_COUNT, CheckIcon, CrownIcon } from './Avatar.jsx';
@@ -13,11 +13,11 @@ import { playThemeSwitch } from './sound.js';
 const COLORS = ['#111111', '#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7', '#92400e'];
 const SIZES = [0.008, 0.02, 0.045];
 const REACTIONS = ['😂', '🔥', '👏', '🤯', '❤️', '🎨'];
-const STAMPS = ['👀', '⭐', '💥', '❤️', '👑'];
+const STAMPS = ['👀', '⭐', '💥', '❤️', '👑', '🔥', '🎉', '💡'];
 const MOODS = ['', '😎', '🤯', '😴', '🔥'];
 const WORD_CATEGORIES = ['Animals', 'Food', 'Technology', 'Indian Culture', 'Cricket', 'Nature', 'Sports', 'Countries', 'Movies', 'Games', 'Memes'];
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
-const tool = on => `h-10 rounded-2xl border bg-white/10 grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
+const tool = on => `h-10 min-h-10 rounded-2xl border bg-white/10 hover:bg-white/15 active:scale-95 transition grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
 export default function MobileController({ initialCode }) {
   const [s, setState] = useGame();
@@ -46,6 +46,21 @@ export default function MobileController({ initialCode }) {
   const [eraser, setEraser] = useState(false);
   const [fillMode, setFillMode] = useState(false);
   const [mirror, setMirror] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const [recentColors, setRecentColors] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sketchrush_recent_colors') || '[]');
+      return Array.isArray(saved) ? saved.filter(c => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 4) : [];
+    } catch { return []; }
+  });
+  const recordRecentColor = hex => {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+    setRecentColors(prev => {
+      const next = [hex.toLowerCase(), ...prev.filter(c => c.toLowerCase() !== hex.toLowerCase())].slice(0, 4);
+      try { localStorage.setItem('sketchrush_recent_colors', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const [eyedropper, setEyedropper] = useState(false);
   const [temp, setTemp] = useState(null);
   const [shape, setShape] = useState('free');
@@ -56,6 +71,9 @@ export default function MobileController({ initialCode }) {
   const [showMoreReactions, setShowMoreReactions] = useState(false);
   const [rounds, setRounds] = useState(2);
   const [wordPack, setWordPack] = useState('all');
+  const [adaptiveMode, setAdaptiveMode] = useState(false);
+  const [botPersonality, setBotPersonality] = useState('artist');
+  const [aiResult, setAiResult] = useState(null);
   const [savingVideo, setSavingVideo] = useState(false);
   const [chaos, setChaos] = useState(false);
   const [speedMode, setSpeedMode] = useState(false);
@@ -67,6 +85,10 @@ export default function MobileController({ initialCode }) {
   const [fogMode, setFogMode] = useState(false);
   const [noBlanksMode, setNoBlanksMode] = useState(false);
   const [oneLineMode, setOneLineMode] = useState(false);
+  const [blindMode, setBlindMode] = useState(false);
+  const [royaleMode, setRoyaleMode] = useState(false);
+  const [copycatMode, setCopycatMode] = useState(false);
+  const copycatRef = useRef([]);
   const [showModes, setShowModes] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [toolTray, setToolTray] = useState(null); // 'stamps' | 'shapes' | null
@@ -103,12 +125,22 @@ export default function MobileController({ initialCode }) {
       setState(null);
       setError(reason || 'Removed from room by host.');
     };
+    const onAuthRevoked = () => {
+      setToast('Session ended — continuing as guest.');
+      setTimeout(() => setToast(null), 3500);
+    };
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('kicked', onKicked);
-    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); socket.off('kicked', onKicked); };
+    socket.on('auth:revoked', onAuthRevoked);
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('kicked', onKicked);
+      socket.off('auth:revoked', onAuthRevoked);
+    };
   }, []);
-  useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); setTemp(null); }, [turnKey]);
+  useEffect(() => { setMine([]); setToast(null); setText(''); setInkLeft(1); setTemp(null); setAiResult(null); }, [turnKey]);
   const prevHaptic = useRef({ phase: null, sab: null, sec10: false });
   useEffect(() => {
     if (!s) return;
@@ -153,7 +185,7 @@ export default function MobileController({ initialCode }) {
     e.preventDefault(); setError('');
     socket.emit('player:join', { code, name, avatar, frame, spectate }, r => {
       if (r.error) return setError(r.error);
-      sessionStorage.setItem('player', JSON.stringify({ code, playerId: r.playerId }));
+      sessionStorage.setItem('player', JSON.stringify({ code, playerId: r.playerId, sessionToken: r.sessionToken }));
       try {
         localStorage.setItem('sketchrush_name', name);
         localStorage.setItem('sketchrush_avatar', String(avatar));
@@ -251,7 +283,7 @@ export default function MobileController({ initialCode }) {
       else setError('');
     });
   };
-  const activeMode = relayMode ? 'relay' : teamMode ? 'team' : chaos ? 'chaos' : speedMode ? 'speed' : 'classic';
+  const activeMode = copycatMode ? 'copycat' : royaleMode ? 'royale' : blindMode ? 'blind' : relayMode ? 'relay' : teamMode ? 'team' : chaos ? 'chaos' : speedMode ? 'speed' : 'classic';
   const modeDetails = {
     classic: ['🎨 Classic', 'Draw and guess. Simple, speedy party fun.'],
     speed: ['⚡ Speed Mode', 'Race the 25-second timer for fast, chaotic rounds.'],
@@ -272,6 +304,9 @@ export default function MobileController({ initialCode }) {
     setFogMode(false);
     setNoBlanksMode(false);
     setOneLineMode(false);
+    setBlindMode(mode === 'blind');
+    setRoyaleMode(mode === 'royale');
+    setCopycatMode(mode === 'copycat');
   };
   const lobbyRoster = (
     <section className="glass p-3 text-left">
@@ -285,7 +320,7 @@ export default function MobileController({ initialCode }) {
           return (
             <div key={p.id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 ${p.online ? 'border-white/10 bg-white/6' : 'border-white/5 bg-black/20 opacity-50'}`}>
               <Avatar id={p.avatar} frame={p.frame} className="h-8 w-8" />
-              <span className="min-w-0 flex-1 truncate text-xs font-bold">{p.name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs font-bold">{p.name}{p.isBot && p.personality ? <span className="ml-1 text-[9px] font-bold uppercase text-indigo-300/80">{p.personality}</span> : null}</span>
               {p.id === s.hostId && <CrownIcon className="h-3.5 w-3.5 shrink-0" />}
               <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${!p.online ? 'bg-rose-500/20 text-rose-300' : isReady ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
                 {!p.online ? 'OFF' : isReady ? 'READY' : 'WAIT'}
@@ -483,6 +518,15 @@ export default function MobileController({ initialCode }) {
               ['relay', 'Relay', 'Pass drawings around and see how the story changes.', 'PASS & DRAW', '🎭',
                 'border-violet-400/60 bg-linear-to-r from-violet-500/25 via-indigo-900/20 to-slate-950/30',
                 'border-violet-300/45 bg-violet-500/20 text-violet-200'],
+              ['blind', 'Blind Artist', 'Draw without seeing your own canvas while TV watches!', 'NEW', '🙈',
+                'border-emerald-400/60 bg-linear-to-r from-emerald-500/25 via-teal-900/20 to-slate-950/30',
+                'border-emerald-300/45 bg-emerald-500/20 text-emerald-200'],
+              ['copycat', 'Copycat', 'Memorize a sketch for 5s, then recreate from memory!', 'NEW', '🪞',
+                'border-sky-400/60 bg-linear-to-r from-sky-500/25 via-blue-900/20 to-slate-950/30',
+                'border-sky-300/45 bg-sky-500/20 text-sky-200'],
+              ['royale', 'Battle Royale', 'Lowest scorer is eliminated each round until 1 remains!', 'NEW', '⚔️',
+                'border-red-400/60 bg-linear-to-r from-red-500/25 via-rose-900/20 to-slate-950/30',
+                'border-red-300/45 bg-red-500/20 text-red-200'],
             ].map(([mode, label, desc, badge, icon, cardTone, badgeTone]) => {
               const on = activeMode === mode;
               return (
@@ -514,9 +558,10 @@ export default function MobileController({ initialCode }) {
                   ['Fog', fogMode, () => setFogMode(v => !v)],
                   ['No Blanks', noBlanksMode, () => setNoBlanksMode(v => !v)],
                   ['One-Line', oneLineMode, () => setOneLineMode(v => !v)],
+                  ['Adaptive AI', adaptiveMode, () => setAdaptiveMode(v => !v)],
                 ].map(([label, on, toggle]) => (
                   <button key={label} type="button" onClick={() => { navigator.vibrate?.(8); toggle(); }}
-                    className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-bold transition ${label === 'One-Line' ? 'col-span-2' : ''} ${on
+                    className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-bold transition ${label === 'Adaptive AI' ? 'col-span-2' : ''} ${on
                       ? 'border-orange-400/60 bg-orange-500/20 text-orange-100'
                       : 'border-white/10 bg-black/25 text-white/65'}`}>
                     <span>{label}</span>
@@ -589,19 +634,36 @@ export default function MobileController({ initialCode }) {
         )}
         {secretWordBox}
         {inviteBtn}
+        {s.dailyChallenge && (
+          <div className="glass p-2.5 flex items-center justify-between text-xs">
+            <span className="font-extrabold text-amber-200">Daily Challenge ({s.dailyChallenge.date})</span>
+            <button type="button" onClick={() => socket.emit('word:submit', { word: s.dailyChallenge.word })}
+              className="rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 font-bold text-amber-100">
+              + Add “{s.dailyChallenge.word}”
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="shrink-0 space-y-1.5 pt-0.5">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => { navigator.vibrate?.(10); socket.emit('bot:add'); }} disabled={count >= s.maxPlayers}
-            className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-indigo-300/35 bg-linear-to-b from-indigo-500 to-purple-600 px-4 py-3 text-sm font-extrabold text-white shadow-lg disabled:opacity-40 active:scale-95">
-            <Bot className="h-4 w-4" /> + BOT
+        <div className="flex items-center gap-1.5">
+          <select aria-label="Bot personality" value={botPersonality} onChange={e => setBotPersonality(e.target.value)}
+            className="rounded-xl border border-indigo-300/30 bg-[#251d47] px-2 py-2.5 text-xs font-bold text-indigo-100 focus:outline-none">
+            <option value="artist">Artist</option>
+            <option value="speedster">Speedster</option>
+            <option value="beginner">Beginner</option>
+            <option value="chaotic">Chaotic</option>
+            <option value="master">Master</option>
+          </select>
+          <button type="button" onClick={() => { navigator.vibrate?.(10); socket.emit('bot:add', { personality: botPersonality }); }} disabled={count >= s.maxPlayers}
+            className="inline-flex items-center justify-center gap-1 rounded-2xl border border-indigo-300/35 bg-linear-to-b from-indigo-500 to-purple-600 px-3 py-2.5 text-xs font-extrabold text-white shadow-lg disabled:opacity-40 active:scale-95">
+            <Bot className="h-4 w-4" /> +BOT
           </button>
           <button type="button"
-            className="flex-1 flex items-center justify-center gap-2 rounded-2xl border border-orange-300/40 bg-linear-to-r from-orange-400 via-orange-500 to-rose-500 py-3 text-base font-extrabold tracking-wide uppercase text-white shadow-[0_6px_22px_rgba(249,115,22,.45)] disabled:opacity-40 disabled:shadow-none active:scale-[.98] transition"
+            className="flex-1 flex items-center justify-center gap-2 rounded-2xl border border-orange-300/40 bg-linear-to-r from-orange-400 via-orange-500 to-rose-500 py-2.5 text-sm font-extrabold tracking-wide uppercase text-white shadow-[0_6px_22px_rgba(249,115,22,.45)] disabled:opacity-40 disabled:shadow-none active:scale-[.98] transition"
             disabled={count < 2 || !allReady}
-            onClick={() => { navigator.vibrate?.(20); relayRef.current = []; socket.emit('game:start', { rounds, wordPack, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, categories }); }}>
-            <Rocket className="h-4 w-4" /> Start Game
+            onClick={() => { navigator.vibrate?.(20); relayRef.current = []; copycatRef.current = []; socket.emit('game:start', { rounds, wordPack, adaptiveMode, chaos, speedMode, customOnly, teamMode, coopMode, relayMode, spyMode, inkMode, fogMode, noBlanksMode, oneLineMode, blindMode, royaleMode, copycatMode, categories }); }}>
+            <Rocket className="h-4 w-4" /> Start
           </button>
         </div>
         <p className={`text-center text-[11px] font-bold ${allReady && count >= 2 ? 'text-emerald-300' : 'text-indigo-200/75'}`}>
@@ -652,6 +714,38 @@ export default function MobileController({ initialCode }) {
       )}
       {secretWordBox}
       {inviteBtn}
+    </div>
+  );
+  else if (s.phase === 'COPYCAT_MEMORIZE') body = (
+    <div className="flex-1 min-h-0 flex flex-col justify-center gap-3 text-center">
+      <p className="text-xl font-extrabold text-sky-300">Memorize this sketch! ({secs}s)</p>
+      <p className="text-xs text-white/60">It will disappear when drawing starts.</p>
+      <div className="w-full max-w-[44dvh] mx-auto aspect-4/3 rounded-2xl overflow-hidden bg-white shadow-xl">
+        <DrawingCanvas fit strokes={s.copycatRef?.strokes || []} />
+      </div>
+    </div>
+  );
+  else if (s.phase === 'COPYCAT_DRAW') body = s.copycatDone ? wait('Submitted!', 'Waiting for other players to finish…') : (
+    <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
+      <p className="text-center text-sm font-extrabold text-sky-200">Recreate it from memory! ({secs}s)</p>
+      <div className="flex-1 min-h-0 flex items-center justify-center">
+        <DrawingCanvas fit localRef={copycatRef} brush={{ color: color === 'rainbow' ? '#f97316' : color, size }} />
+      </div>
+      <div className="grid grid-cols-8 gap-1.5 px-1">{COLORS.map(c => (
+        <button key={c} type="button" onClick={() => setColor(c)} style={{ background: c }}
+          className={`aspect-square rounded-full border-2 ${color === c ? `${GLOW} scale-110` : 'border-white/25'}`} />))}</div>
+      <button type="button" className="btn w-full text-base" onClick={() => {
+        socket.emit('copycat:submit', { strokes: copycatRef.current });
+        copycatRef.current = [];
+      }}>
+        Submit Copycat Drawing
+      </button>
+    </div>
+  );
+  else if (s.phase === 'COPYCAT_REVEAL') body = (
+    <div className="m-auto w-full flex flex-col items-center gap-3 text-center">
+      {wait('Copycat Results!', 'Scored by heuristic geometric similarity (0–500 pts).')}
+      {host && <button type="button" className="btn" onClick={() => socket.emit('copycat:done')}>Finish Match</button>}
     </div>
   );
   else if (s.phase === 'RELAY_DRAW') body = s.relayDone ? wait('Submitted!', 'Waiting for other players to finish drawing.') : (
@@ -845,6 +939,21 @@ export default function MobileController({ initialCode }) {
               className={`p-1.5 rounded-lg border flex items-center justify-center ${activeTheme === t ? `${GLOW} bg-orange-500/25` : 'border-white/15 bg-white/10'}`}>
               <span className={`h-3.5 w-3.5 rounded-full border border-white/30 ${dot}`} />
             </button>))}
+          <button type="button" title="Check what the local recognizer sees" aria-label="AI sketch check"
+            onClick={() => {
+              navigator.vibrate?.(10);
+              socket.emit('recognize:request', {}, res => {
+                if (!res?.error) setAiResult(res);
+              });
+            }}
+            className="p-1.5 rounded-lg border border-indigo-300/30 bg-indigo-500/20 text-indigo-200 flex items-center justify-center">
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" title="Toggle grid guide" aria-label="Toggle grid guide" aria-pressed={grid}
+            onClick={() => { navigator.vibrate?.(10); setGrid(v => !v); }}
+            className={`p-1.5 rounded-lg border flex items-center justify-center ${grid ? `${GLOW} bg-orange-500/25 text-orange-200` : 'border-white/15 bg-white/10 text-white/70'}`}>
+            <Grid3x3 className="h-3.5 w-3.5" />
+          </button>
           <button type="button" title="Skip turn" aria-label="Skip turn" onClick={() => socket.emit('turn:skip')}
             className="px-2 py-1 rounded-lg text-xs font-bold border border-rose-400/40 bg-rose-500/20 text-rose-200 flex items-center">
             <Flag className="h-3.5 w-3.5" />
@@ -868,13 +977,32 @@ export default function MobileController({ initialCode }) {
       {s.oneLineMode && (
         <p className="text-center text-xs font-extrabold text-sky-300">〰️ One-Line Mode: Draw in 1 continuous stroke! (↩ to retry)</p>
       )}
-      <div className={`flex-1 min-h-0 flex items-center justify-center rounded-2xl transition ${secs <= 10 && !s.correct.length ? 'ring-2 ring-rose-500/80 animate-pulse' : ''}`}>
+      {aiResult && (
+        <div className="shrink-0 flex items-center justify-between gap-2 rounded-xl border border-indigo-300/25 bg-indigo-950/60 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
+          <span className="truncate">
+            <span className="text-indigo-300 uppercase text-[9px] mr-1.5">{aiResult.isML ? 'ML' : 'Heuristic'}:</span>
+            {aiResult.predictions?.length
+              ? aiResult.predictions.map(p => `${p.label} ${Math.round(p.confidence * 100)}%`).join(' · ')
+              : 'Keep drawing for a match…'}
+          </span>
+          <button type="button" onClick={() => setAiResult(null)} className="text-white/50 hover:text-white shrink-0">✕</button>
+        </div>
+      )}
+      <div className={`relative flex-1 min-h-0 flex items-center justify-center rounded-2xl transition ${secs <= 10 && !s.correct.length ? 'ring-2 ring-rose-500/80 animate-pulse' : ''}`}>
         <DrawingCanvas fit brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
-          onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
-          mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
+          onPickColor={hex => { setColor(hex); recordRecentColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
+          mirror={mirror} grid={grid} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
           maxInk={s.inkMode ? 2.6 : null} onInkChange={s.inkMode ? setInkLeft : null}
-          flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind'}
+          flip={s.sabotage?.type === 'flip'} blind={s.sabotage?.type === 'blind' || Boolean(s.blindMode)}
           brush={{ color: eraser ? eraserColor : activeColor, size: s.sabotage?.type === 'tiny' ? SIZES[0] : size }} />
+        {s.blindMode && (
+          <div className="pointer-events-none absolute inset-0 rounded-2xl bg-[#120914] border-2 border-emerald-400/50 grid place-items-center text-center p-4">
+            <div>
+              <p className="text-lg font-extrabold text-emerald-300">Blind Artist Mode</p>
+              <p className="text-xs text-white/65 mt-1">Draw here from memory — TV sees your strokes live!</p>
+            </div>
+          </div>
+        )}
       </div>
       <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-1.5 text-xs font-bold text-white/80">
         <span>Brush size</span>
@@ -901,10 +1029,20 @@ export default function MobileController({ initialCode }) {
               style={{ background: !palette.includes(activeColor) ? activeColor : 'radial-gradient(circle, #fff 10%, #fb923c 55%, #a855f7 100%)' }}>
               <input type="color" className="absolute inset-0 opacity-0 cursor-pointer"
                 value={activeColor.startsWith('#') ? activeColor : '#fb923c'}
-                onChange={e => { setColor(e.target.value); setEraser(false); setStamp(null); setEyedropper(false); }} />
+                onChange={e => { setColor(e.target.value); recordRecentColor(e.target.value); setEraser(false); setStamp(null); setEyedropper(false); }} />
             </label>
           )}
         </div>
+        {!isGray && recentColors.length > 0 && (
+          <div className="flex items-center gap-1.5 px-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-white/45">Recent</span>
+            {recentColors.map(rc => (
+              <button key={rc} type="button" aria-label={`Recent color ${rc}`} onClick={() => { setColor(rc); setEraser(false); setStamp(null); setEyedropper(false); }}
+                style={{ background: rc }}
+                className={`h-5 w-5 rounded-full border ${!eraser && !stamp && activeColor.toLowerCase() === rc ? `${GLOW} scale-110` : 'border-white/25'}`} />
+            ))}
+          </div>
+        )}
       </section>
       <section aria-label="Drawing tools" className="relative shrink-0 space-y-1.5">
         {toolTray === 'stamps' && (
@@ -913,7 +1051,7 @@ export default function MobileController({ initialCode }) {
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/60">Stamps</span>
               <button type="button" onClick={() => setToolTray(null)} className="text-xs text-white/60 hover:text-white px-1">✕</button>
             </div>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {STAMPS.map(em => (
                 <button key={em} type="button" aria-label={`Stamp ${em}`} aria-pressed={stamp === em}
                   onClick={() => { navigator.vibrate?.(12); setStamp(value => value === em ? null : em); setFillMode(false); setEraser(false); setEyedropper(false); setToolTray(null); }}
@@ -929,7 +1067,7 @@ export default function MobileController({ initialCode }) {
               <button type="button" onClick={() => setToolTray(null)} className="text-xs text-white/60 hover:text-white px-1">✕</button>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
-              {[['free', 'Free', Pencil], ['line', 'Line', Minus], ['circle', 'Circle', Circle], ['box', 'Box', Square]].map(([sh, label, Icon]) => (
+              {[['free', 'Free', Pencil], ['line', 'Line', Minus], ['circle', 'Circle', Circle], ['box', 'Box', Square], ['triangle', 'Triangle', Triangle], ['star', 'Star', Star], ['arrow', 'Arrow', ArrowUpRight]].map(([sh, label, Icon]) => (
                 <button key={sh} type="button" aria-pressed={!fillMode && !eraser && !stamp && shape === sh}
                   onClick={() => { navigator.vibrate?.(12); setShape(sh); setFillMode(false); setEraser(false); setStamp(null); setEyedropper(false); setToolTray(null); }}
                   className={`${tool(!fillMode && !eraser && !stamp && shape === sh)} flex items-center justify-center gap-1 px-1 text-[10px]`}>
@@ -1002,6 +1140,11 @@ export default function MobileController({ initialCode }) {
       </section>
     </div>);
   }
+  else if (me?.eliminated && s.phase !== 'GAME_OVER') body = (
+    <div className="m-auto w-full flex flex-col items-center gap-3 text-center">
+      {wait('Eliminated!', 'You were eliminated from Battle Royale. Watch the TV to see who wins!')}
+    </div>
+  );
   else body = (
     <div className="flex-1 min-h-0 flex flex-col gap-3 text-center">
       <div>
@@ -1009,6 +1152,11 @@ export default function MobileController({ initialCode }) {
         {s.isSpy && (
           <p className="text-xs font-extrabold text-amber-300 bg-amber-500/20 border border-amber-400/40 rounded-full py-0.5 px-3 inline-block mt-1">
             🕵️ You’re the SPY! Decoy: {s.decoyWord}
+          </p>
+        )}
+        {s.smartClue && (
+          <p className="mt-1 inline-block rounded-full border border-indigo-300/25 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-bold text-indigo-200">
+            Clue: {s.smartClue}
           </p>
         )}
         {s.blanks && (

@@ -6,7 +6,7 @@ import Avatar, { CrownIcon, PencilIcon, CheckIcon } from './Avatar.jsx';
 import { socket, useGame, useMsLeft, useOnConnect } from './socket.js';
 import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorrect, playReveal, playFanfare, isMusicMuted, setMusicMuted, startMusic, stopMusic, playDrumroll, playRimshot, playBuzzer, playStreak, playSabotage, playRoundSplash, speak } from './sound.js';
 
-const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20 };
+const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20, COPYCAT_MEMORIZE: 5, COPYCAT_DRAW: 25, COPYCAT_REVEAL: 8 };
 
 export default function TVView() {
   const [s] = useGame();
@@ -152,7 +152,7 @@ export default function TVView() {
   const url = `${window.location.origin}/play/${s.code}`;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
   const leaderId = ranked[0]?.score > 0 ? ranked[0].id : null;
-  const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE', spyVote = s.phase === 'SPY_VOTE', relay = s.phase.startsWith('RELAY_');
+  const lobby = s.phase === 'WAITING', over = s.phase === 'GAME_OVER', voting = s.phase === 'ART_VOTE', spyVote = s.phase === 'SPY_VOTE', relay = s.phase.startsWith('RELAY_'), copycat = s.phase.startsWith('COPYCAT_');
   const toggleMute = () => { unlockAudio(); const next = !muted; setMuted(next); setMuteUI(next); if (next) stopMusic(); };
   const toggleMusic = () => { unlockAudio(); const next = !musicOff; setMusicMuted(next); setMusicUI(next); };
   const toggleFull = () => {
@@ -217,6 +217,50 @@ export default function TVView() {
     <div className="w-full h-full flex flex-col items-center justify-center gap-[1vw] p-[2vw] rounded-2xl bg-black/35 border border-white/10 text-center">
       <h1 className="text-[3.5vw] font-extrabold text-amber-300">🕵️ Who is the Undercover Spy?</h1>
       <p className="text-[1.8vw] text-white/75">Vote on your phone! Catch the Spy for +100 pts each.</p>
+    </div>
+  );
+  else if (copycat) stage = (
+    <div className="w-full h-full flex flex-col items-center justify-center gap-[1.2vw] p-[1.5vw] rounded-3xl bg-black/35 border border-white/10">
+      {s.phase === 'COPYCAT_MEMORIZE' && (
+        <>
+          <h1 className="text-[2.6vw] font-extrabold text-sky-300">Memorize this drawing! ({secs}s)</h1>
+          <div className="w-[46vw] max-h-[58vh] aspect-4/3 rounded-2xl overflow-hidden bg-white shadow-2xl">
+            <DrawingCanvas fit strokes={s.copycatRef?.strokes || []} />
+          </div>
+        </>
+      )}
+      {s.phase === 'COPYCAT_DRAW' && (
+        <div className="text-center space-y-[.8vw]">
+          <h1 className="text-[3.5vw] font-extrabold text-sky-300">Copycat Challenge</h1>
+          <p className="text-[1.8vw] text-white/75">Players are recreating the sketch from memory… ({secs}s)</p>
+        </div>
+      )}
+      {s.phase === 'COPYCAT_REVEAL' && (
+        <>
+          <h1 className="text-[2.4vw] font-extrabold text-sky-300 leading-none">Copycat Reveal — “{s.copycatRef?.label}”</h1>
+          <p className="text-[.95vw] text-white/55">Scored using heuristic geometric similarity (0–500 pts)</p>
+          <div className="w-full flex-1 min-h-0 grid grid-cols-2 md:grid-cols-4 gap-[1vw] overflow-y-auto items-center">
+            <div className="rounded-2xl bg-sky-500/15 border-2 border-sky-400/50 p-[.7vw] flex flex-col gap-[.4vw]">
+              <span className="text-[1vw] font-extrabold text-sky-200 text-center">Reference</span>
+              <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
+                <DrawingCanvas fit strokes={s.copycatRef?.strokes || []} />
+              </div>
+            </div>
+            {(s.copycatResults || []).map((res, idx) => (
+              <div key={res.playerId} className="rounded-2xl bg-black/45 border border-white/15 p-[.7vw] flex flex-col gap-[.4vw]">
+                <div className="flex items-center justify-between text-[1vw] font-bold">
+                  <span className="truncate">#{idx + 1} {res.name}</span>
+                  <span className="text-amber-300 shrink-0">{res.similarity}%</span>
+                </div>
+                <div className="aspect-4/3 rounded-xl overflow-hidden bg-white">
+                  <DrawingCanvas fit strokes={res.strokes || []} />
+                </div>
+                <span className="text-center text-[.95vw] font-extrabold text-emerald-300">+{res.points} pts</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
   else if (relay) stage = (
@@ -438,6 +482,11 @@ export default function TVView() {
               ))}
             </div>
           )}
+          {s.smartClue && (
+            <span className="rounded-full border border-indigo-300/30 bg-indigo-500/20 px-[.65vw] py-[.12vw] text-[.85vw] font-bold text-indigo-200">
+              {s.smartClue}
+            </span>
+          )}
         </div>
       )}
       {s.phase === 'DRAWING' && correctAnnouncement && (
@@ -536,6 +585,21 @@ export default function TVView() {
               🎲 MYSTERY 2X
             </span>
           )}
+          {!lobby && !over && s.blindMode && (
+            <span className="rounded-full bg-emerald-500/25 border border-emerald-300/40 px-[.7vw] py-[.12vw] text-[.9vw] font-extrabold text-emerald-200">
+              BLIND ARTIST
+            </span>
+          )}
+          {!lobby && !over && s.royaleMode && (
+            <span className="rounded-full bg-red-500/25 border border-red-300/40 px-[.7vw] py-[.12vw] text-[.9vw] font-extrabold text-red-200">
+              BATTLE ROYALE
+            </span>
+          )}
+          {!lobby && !over && s.adaptiveMode && s.difficultyTier && (
+            <span title={s.difficultyReason || 'Adaptive difficulty'} className="rounded-full border border-indigo-300/35 bg-indigo-500/20 px-[.7vw] py-[.12vw] text-[.9vw] font-extrabold text-indigo-200">
+              AI: {s.difficultyTier}
+            </span>
+          )}
         </span>
         <span className="flex items-center justify-center">
           {over ? (
@@ -621,7 +685,7 @@ export default function TVView() {
             </div>
           </div>
         )}
-        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || spyVote || tvMode ? 'w-full' : ''}`}>{stage}</section>
+        <section className={`relative min-h-0 flex-1 flex items-center justify-center overflow-hidden rounded-2xl ${over || voting || relay || copycat || spyVote || tvMode ? 'w-full' : ''}`}>{stage}</section>
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-50">
           {reacts.map(r => (
             <div key={r.id} style={{ left: `${r.left}%` }}
@@ -670,7 +734,7 @@ export default function TVView() {
               </div>
             )}
           </aside>)}
-        {!tvMode && !lobby && !over && !voting && !relay && !spyVote && (
+        {!tvMode && !lobby && !over && !voting && !relay && !copycat && !spyVote && (
           <aside className="relative w-[29%] shrink-0 min-h-0 overflow-hidden rounded-3xl bg-black/45 backdrop-blur-md border border-white/10 p-[1vw] flex flex-col gap-[.6vw] text-[1.25vw]">
             <h2 className="text-[1vw] font-extrabold uppercase tracking-wider text-white/60 border-b border-white/10 pb-[.4vw] shrink-0">
               Live Guesses &amp; Reactions
@@ -703,10 +767,11 @@ export default function TVView() {
           </aside>)}
       </div>
 
-      {!lobby && !over && !voting && !relay && !spyVote && (
+      {!lobby && !over && !voting && !relay && !copycat && !spyVote && (
         <footer className="shrink-0 h-[min(15vh,8.4vw)] rounded-2xl bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center gap-[.6vw] px-[.8vw]">
           {s.players.map(p => (
-            <div key={p.id} className={`relative flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center rounded-2xl py-[.25vw] px-[.2vw] transition ${p.id === s.drawerId || p.id === s.coDrawerId ? 'bg-orange-500/12 ring-1 ring-orange-400/40' : ''} ${p.online ? '' : 'opacity-40'}`}>
+            <div key={p.id} className={`relative flex-1 min-w-0 max-w-[11vw] flex flex-col items-center text-center rounded-2xl py-[.25vw] px-[.2vw] transition ${p.id === s.drawerId || p.id === s.coDrawerId ? 'bg-orange-500/12 ring-1 ring-orange-400/40' : ''} ${!p.online || p.eliminated ? 'opacity-35 grayscale' : ''}`}>
+              {p.eliminated && <span className="absolute -top-[.8vw] z-20 rounded-full bg-red-600 px-[.45vw] text-[.7vw] font-extrabold text-white">OUT</span>}
               {scoreDeltas[p.id] && (
                 <span key={scoreDeltas[p.id].key} className="score-delta pointer-events-none absolute top-[-1.6vw] z-20 rounded-full bg-emerald-500 px-[.55vw] py-[.08vw] text-[.95vw] font-extrabold text-white shadow-lg">
                   +{scoreDeltas[p.id].diff}
