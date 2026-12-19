@@ -868,7 +868,7 @@ export default function MobileController({ initialCode }) {
       {s.oneLineMode && (
         <p className="text-center text-xs font-extrabold text-sky-300">〰️ One-Line Mode: Draw in 1 continuous stroke! (↩ to retry)</p>
       )}
-      <div className="flex-1 min-h-0 flex items-center justify-center">
+      <div className={`flex-1 min-h-0 flex items-center justify-center rounded-2xl transition ${secs <= 10 && !s.correct.length ? 'ring-2 ring-rose-500/80 animate-pulse' : ''}`}>
         <DrawingCanvas fit brushType={brushType} theme={activeTheme} fillMode={fillMode} eyedropper={eyedropper}
           onPickColor={hex => { setColor(hex); setEyedropper(false); setEraser(false); setStamp(null); }}
           mirror={mirror} shape={shape} stamp={stamp} oneLine={s.oneLineMode}
@@ -1110,7 +1110,8 @@ export default function MobileController({ initialCode }) {
         <p className="rounded-2xl bg-emerald-600 p-4 text-2xl font-bold flex items-center justify-center gap-2 text-white"><CheckIcon className="w-7" /> You guessed it!</p>
       ) : (
         <form onSubmit={guess} className="flex gap-2">
-          <input className="field flex-1 text-base" aria-label="Your guess" placeholder="Type your guess..." autoComplete="off" maxLength={40} value={text} onChange={e => setText(e.target.value)} />
+          <input className="field flex-1 text-base" aria-label="Your guess" placeholder="Type your guess..." autoComplete="off" maxLength={40} value={text}
+            onChange={e => { setText(e.target.value); if (e.target.value.trim()) socket.emit('guess:typing'); }} />
           <button className="btn flex items-center justify-center px-4" aria-label="Send guess" disabled={!text.trim()}><Send className="h-5 w-5" /></button>
         </form>)}
     </div>);

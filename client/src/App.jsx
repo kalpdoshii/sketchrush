@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import { Home as HomeIcon, KeyRound, Palette, Zap } from 'lucide-react';
-import TVView from './TVView.jsx';
-import MobileController from './MobileController.jsx';
 import { socket } from './socket.js';
+
+const TVView = lazy(() => import('./TVView.jsx'));
+const MobileController = lazy(() => import('./MobileController.jsx'));
 
 function Home() {
   const [name, setName] = useState(() => {
@@ -94,7 +95,8 @@ function Home() {
 
 export default function App() {
   const [, page, code] = location.pathname.split('/');
-  if (page === 'tv') return <><TVView /><Analytics /></>;
-  if (page === 'play') return <><MobileController initialCode={(code || '').toUpperCase()} /><Analytics /></>;
+  const fallback = <main className="grid min-h-dvh place-items-center text-xl font-bold text-orange-200">Loading SketchRush…</main>;
+  if (page === 'tv') return <Suspense fallback={fallback}><TVView /><Analytics /></Suspense>;
+  if (page === 'play') return <Suspense fallback={fallback}><MobileController initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   return <Home />;
 }

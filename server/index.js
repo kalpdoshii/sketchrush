@@ -5,6 +5,7 @@ import { randomUUID, randomInt } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import WORDS, { EASY, MEDIUM, HARD, WORD_CATEGORIES } from './words.js';
+import { scheduleBotDrawing } from './botDraw.js';
 
 const HOF_FILE = join(import.meta.dirname, 'halloffame.json');
 let hallOfFame = { topScores: [], fastestGuess: null };
@@ -36,79 +37,6 @@ function clearBotTimers(r) { for (const t of r.botTimers || []) clearTimeout(t);
 function createRoom(code, isPublic = false) {
   return { code, isPublic, players: new Map(), phase: 'WAITING', rounds: 2, round: 0, turn: 0, turns: 0, idle: 0,
     queue: [], correct: [], strokes: [], redoStrokes: [], feed: [], hints: new Set(), used: new Set(), customWords: [], word: '', endsAt: 0 };
-}
-function botStroke(r, color, pts, size = 0.018, delay = 0) {
-  const t = setTimeout(() => {
-    if (r.phase !== 'DRAWING') return;
-    const s = { id: randomUUID(), color, size, shape: 'free', points: pts };
-    r.strokes.push(s); io.to(r.code).emit('draw:start', s);
-  }, delay);
-  (r.botTimers ||= []).push(t);
-}
-function runBotDraw(r) {
-  const cx = 0.5, cy = 0.5;
-  const oval = (ox, oy, rx, ry, n = 20) => Array.from({ length: n + 1 }, (_, i) => {
-    const a = (i / n) * Math.PI * 2;
-    return [ox + Math.cos(a) * rx, oy + Math.sin(a) * ry];
-  });
-  const starPts = (ox, oy, r1, r2) => Array.from({ length: 11 }, (_, i) => {
-    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-    const d = i % 2 === 0 ? r1 : r2;
-    return [ox + Math.cos(a) * d, oy + Math.sin(a) * d];
-  });
-  const w = norm(r.word);
-  const sketches = {
-    sun: [['#facc15', oval(0.5, 0.5, 0.16, 0.21)], ...Array.from({ length: 8 }, (_, i) => {
-      const a = (i / 8) * Math.PI * 2;
-      return ['#f97316', [[0.5 + Math.cos(a) * 0.21, 0.5 + Math.sin(a) * 0.27], [0.5 + Math.cos(a) * 0.3, 0.5 + Math.sin(a) * 0.38]]];
-    })],
-    moon: [['#facc15', Array.from({ length: 15 }, (_, i) => {
-      const a = -Math.PI * 0.4 + (i / 14) * Math.PI * 1.4;
-      return [0.52 + Math.cos(a) * 0.2, 0.5 + Math.sin(a) * 0.26];
-    })], ['#facc15', Array.from({ length: 13 }, (_, i) => {
-      const a = -Math.PI * 0.35 + (i / 12) * Math.PI * 1.3;
-      return [0.6 + Math.cos(a) * 0.15, 0.5 + Math.sin(a) * 0.2];
-    })]],
-    house: [['#ef4444', [[0.26, 0.46], [0.5, 0.2], [0.74, 0.46], [0.26, 0.46]]], ['#3b82f6', [[0.3, 0.46], [0.7, 0.46], [0.7, 0.78], [0.3, 0.78], [0.3, 0.46]]], ['#92400e', [[0.46, 0.78], [0.46, 0.6], [0.54, 0.6], [0.54, 0.78]]], ['#facc15', [[0.36, 0.54], [0.42, 0.54], [0.42, 0.62], [0.36, 0.62], [0.36, 0.54]]]],
-    tree: [['#92400e', [[0.46, 0.82], [0.46, 0.54], [0.54, 0.54], [0.54, 0.82]]], ['#22c55e', oval(0.5, 0.4, 0.18, 0.22)], ['#22c55e', oval(0.38, 0.44, 0.12, 0.15)], ['#22c55e', oval(0.62, 0.44, 0.12, 0.15)]],
-    flower: [['#22c55e', [[0.5, 0.84], [0.5, 0.52]]], ['#22c55e', [[0.5, 0.7], [0.4, 0.62], [0.46, 0.72]]], ['#ec4899', oval(0.5, 0.3, 0.08, 0.1)], ['#ec4899', oval(0.4, 0.4, 0.08, 0.1)], ['#ec4899', oval(0.6, 0.4, 0.08, 0.1)], ['#ec4899', oval(0.5, 0.48, 0.08, 0.1)], ['#facc15', oval(0.5, 0.39, 0.06, 0.08)]],
-    cat: [['#f97316', oval(0.5, 0.56, 0.18, 0.22)], ['#f97316', [[0.36, 0.42], [0.34, 0.24], [0.45, 0.36]]], ['#f97316', [[0.64, 0.42], [0.66, 0.24], [0.55, 0.36]]], ['#111111', [[0.43, 0.52], [0.43, 0.54]]], ['#111111', [[0.57, 0.52], [0.57, 0.54]]], ['#ec4899', [[0.48, 0.6], [0.52, 0.6], [0.5, 0.63]]], ['#111111', [[0.38, 0.6], [0.25, 0.58]]], ['#111111', [[0.62, 0.6], [0.75, 0.58]]]],
-    fish: [['#3b82f6', oval(0.46, 0.5, 0.2, 0.15)], ['#3b82f6', [[0.66, 0.5], [0.8, 0.36], [0.8, 0.64], [0.66, 0.5]]], ['#111111', [[0.34, 0.47], [0.34, 0.49]]], ['#06b6d4', oval(0.22, 0.38, 0.03, 0.04)]],
-    car: [['#ef4444', [[0.22, 0.62], [0.22, 0.48], [0.34, 0.48], [0.42, 0.34], [0.62, 0.34], [0.7, 0.48], [0.78, 0.48], [0.78, 0.62], [0.22, 0.62]]], ['#111111', oval(0.34, 0.66, 0.06, 0.08)], ['#111111', oval(0.66, 0.66, 0.06, 0.08)]],
-    star: [['#facc15', starPts(0.5, 0.5, 0.25, 0.11)]],
-    heart: [['#ef4444', [[0.5, 0.76], [0.26, 0.5], [0.28, 0.32], [0.42, 0.28], [0.5, 0.38], [0.58, 0.28], [0.72, 0.32], [0.74, 0.5], [0.5, 0.76]]]],
-    diya: [['#92400e', [[0.3, 0.55], [0.7, 0.55], [0.62, 0.74], [0.38, 0.74], [0.3, 0.55]]], ['#f97316', [[0.5, 0.55], [0.43, 0.4], [0.5, 0.24], [0.57, 0.4], [0.5, 0.55]]], ['#facc15', [[0.5, 0.5], [0.47, 0.4], [0.5, 0.32], [0.53, 0.4], [0.5, 0.5]]]],
-    pizza: [['#facc15', [[0.5, 0.22], [0.28, 0.76], [0.72, 0.76], [0.5, 0.22]]], ['#92400e', [[0.26, 0.76], [0.74, 0.76]]], ['#ef4444', oval(0.5, 0.48, 0.04, 0.05)], ['#ef4444', oval(0.42, 0.64, 0.04, 0.05)], ['#ef4444', oval(0.58, 0.64, 0.04, 0.05)]],
-    rocket: [['#3b82f6', [[0.5, 0.16], [0.4, 0.4], [0.4, 0.7], [0.6, 0.7], [0.6, 0.4], [0.5, 0.16]]], ['#ef4444', [[0.4, 0.58], [0.28, 0.74], [0.4, 0.7]]], ['#ef4444', [[0.6, 0.58], [0.72, 0.74], [0.6, 0.7]]], ['#f97316', [[0.44, 0.72], [0.5, 0.88], [0.56, 0.72]]], ['#facc15', oval(0.5, 0.44, 0.05, 0.07)]],
-    crown: [['#facc15', [[0.25, 0.7], [0.22, 0.34], [0.38, 0.5], [0.5, 0.28], [0.62, 0.5], [0.78, 0.34], [0.75, 0.7], [0.25, 0.7]]]],
-    boat: [['#92400e', [[0.24, 0.62], [0.76, 0.62], [0.66, 0.78], [0.34, 0.78], [0.24, 0.62]]], ['#111111', [[0.5, 0.62], [0.5, 0.24]]], ['#ef4444', [[0.5, 0.24], [0.7, 0.52], [0.5, 0.52]]]],
-    apple: [['#ef4444', oval(0.5, 0.56, 0.16, 0.2)], ['#92400e', [[0.5, 0.36], [0.52, 0.24]]], ['#22c55e', [[0.52, 0.3], [0.64, 0.24], [0.58, 0.34]]]],
-    cloud: [['#3b82f6', oval(0.38, 0.54, 0.12, 0.13)], ['#3b82f6', oval(0.5, 0.46, 0.14, 0.16)], ['#3b82f6', oval(0.62, 0.54, 0.12, 0.13)]],
-    ice: [['#92400e', [[0.4, 0.52], [0.6, 0.52], [0.5, 0.84], [0.4, 0.52]]], ['#ec4899', oval(0.5, 0.42, 0.11, 0.12)], ['#facc15', oval(0.5, 0.28, 0.08, 0.09)]],
-    sword: [['#94a3b8', [[0.5, 0.16], [0.46, 0.6], [0.54, 0.6], [0.5, 0.16]]], ['#92400e', [[0.36, 0.6], [0.64, 0.6]]], ['#92400e', [[0.5, 0.6], [0.5, 0.8]]]],
-    glasses: [['#111111', oval(0.36, 0.5, 0.1, 0.12)], ['#111111', oval(0.64, 0.5, 0.1, 0.12)], ['#111111', [[0.46, 0.5], [0.54, 0.5]]]],
-    guitar: [['#92400e', oval(0.5, 0.64, 0.15, 0.18)], ['#92400e', [[0.5, 0.46], [0.5, 0.18]]], ['#111111', oval(0.5, 0.62, 0.04, 0.05)]],
-    bicycle: [['#111111', oval(0.3, 0.66, 0.11, 0.14)], ['#111111', oval(0.7, 0.66, 0.11, 0.14)], ['#ef4444', [[0.3, 0.66], [0.48, 0.46], [0.64, 0.46], [0.7, 0.66], [0.48, 0.66], [0.3, 0.66]]]],
-    mountain: [['#64748b', [[0.18, 0.76], [0.44, 0.3], [0.7, 0.76]]], ['#64748b', [[0.46, 0.76], [0.68, 0.38], [0.88, 0.76]]], ['#f8fafc', [[0.38, 0.4], [0.44, 0.3], [0.5, 0.4]]]],
-  };
-  const key = Object.keys(sketches).find(k => w.includes(k));
-  if (key) {
-    sketches[key].forEach(([col, pts], i) => botStroke(r, col, pts, 0.018, 600 + i * 850));
-    return;
-  }
-  // Procedural word-seeded sketch for any custom or unmapped word
-  let seed = 0;
-  for (let i = 0; i < w.length; i++) seed = (seed * 31 + w.charCodeAt(i)) >>> 0;
-  const rng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const cols = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7'];
-  const strokeCount = 3 + (seed % 3);
-  for (let s = 0; s < strokeCount; s++) {
-    const col = cols[Math.floor(rng() * cols.length)];
-    const px = 0.25 + rng() * 0.5, py = 0.25 + rng() * 0.5;
-    const pts = [[px, py]];
-    for (let k = 0; k < 4; k++) pts.push([Math.min(0.85, Math.max(0.15, px + (rng() - 0.5) * 0.35)), Math.min(0.85, Math.max(0.15, py + (rng() - 0.5) * 0.35))]);
-    botStroke(r, col, pts, 0.018, 600 + s * 850);
-  }
 }
 function runBotGuesses(r) {
   const bots = online(r).filter(p => p.isBot && p.id !== r.drawerId && p.id !== r.coDrawerId);
@@ -407,7 +335,7 @@ function startDrawing(r, word) {
     r.hints.add(idx[randomInt(idx.length)]); sync(r);
   }, r.speedMode ? 12000 : isBlitz(r) ? 15000 : 30000);
   clearBotTimers(r);
-  if (r.players.get(r.drawerId)?.isBot) runBotDraw(r);
+  if (r.players.get(r.drawerId)?.isBot) scheduleBotDrawing(r, io).catch(() => {});
   runBotGuesses(r);
   sync(r);
 }
@@ -887,12 +815,27 @@ io.on('connection', socket => {
     addFeed(r, { name: p.name, avatar: p.avatar, text });
     sync(r);
   });
+  const SYNONYMS = [
+    ['bike', 'bicycle'], ['tv', 'television'], ['cellphone', 'mobilephone', 'smartphone', 'phone'],
+    ['plane', 'airplane', 'aeroplane'], ['auto', 'autorickshaw', 'rickshaw'], ['couch', 'sofa'],
+    ['mug', 'cup'], ['spectacles', 'glasses', 'eyeglasses'], ['fridge', 'refrigerator'],
+    ['football', 'soccerball'], ['motorbike', 'motorcycle'], ['cap', 'hat'], ['brolly', 'umbrella'],
+  ];
+  const isSynonymMatch = (a, b) => SYNONYMS.some(group => group.includes(a) && group.includes(b));
+  on('guess:typing', () => {
+    const [r, p] = ctx();
+    if (!p || r.phase !== 'DRAWING' || p.id === r.drawerId || p.id === r.coDrawerId || guessed(r, p.id)) return;
+    const now = Date.now();
+    if (now - (socket.data.lastTyping || 0) < 1200) return;
+    socket.data.lastTyping = now;
+    io.to(r.code + ':tv').emit('guess:typing', { name: p.name });
+  });
   on('guess', ({ text }, ack) => {
     const [r, p] = ctx();
     if (!p || r.phase !== 'DRAWING' || p.id === r.drawerId || p.id === r.coDrawerId || guessed(r, p.id)) return;
     const g = norm(text).slice(0, 40), gs = squash(g), ws = squash(r.word); if (!gs) return;
     if (r.stats) r.stats.attempts.set(p.id, (r.stats.attempts.get(p.id) || 0) + 1);
-    if (gs === ws) { // 'autorickshaw' matches 'Auto Rickshaw'
+    if (gs === ws || isSynonymMatch(gs, ws)) { // 'autorickshaw' matches 'Auto Rickshaw' or synonyms
       const mult = (isBlitz(r) ? 2 : 1) * (r.noBlanksMode ? 1.5 : 1) * (r.mystery2x ? 2 : 1);
       p.streak = (p.streak || 0) + 1;
       const bonus = p.streak >= 2 ? 50 : 0;

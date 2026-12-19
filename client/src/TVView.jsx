@@ -24,6 +24,8 @@ export default function TVView() {
   const [scoreDeltas, setScoreDeltas] = useState({});
   const [roundSplash, setRoundSplash] = useState(null);
   const [bestReplayKey, setBestReplayKey] = useState(0);
+  const [typingBy, setTypingBy] = useState('');
+  const typingTimer = useRef(null);
   const announcementCount = useRef(0);
   const prevScores = useRef(new Map());
   const prev = useRef({ phase: null, correct: 0, players: 0, sec: null, round: 0, sab: null });
@@ -51,10 +53,22 @@ export default function TVView() {
       setLightningBy(name);
       setTimeout(() => setLightningBy(''), 2500);
     };
+    const onTyping = ({ name }) => {
+      setTypingBy(name);
+      clearTimeout(typingTimer.current);
+      typingTimer.current = setTimeout(() => setTypingBy(''), 2200);
+    };
     socket.on('react', onReact);
     socket.on('taunt', onTaunt);
     socket.on('lightning', onLightning);
-    return () => { socket.off('react', onReact); socket.off('taunt', onTaunt); socket.off('lightning', onLightning); };
+    socket.on('guess:typing', onTyping);
+    return () => {
+      socket.off('react', onReact);
+      socket.off('taunt', onTaunt);
+      socket.off('lightning', onLightning);
+      socket.off('guess:typing', onTyping);
+      clearTimeout(typingTimer.current);
+    };
   }, []);
 
   const secs = s ? Math.ceil(ms / 1000) : 0;
@@ -278,8 +292,8 @@ export default function TVView() {
     stage = (
       <div className="relative w-full h-full flex gap-[1.5vw] p-[1.4vw] items-stretch overflow-hidden rounded-3xl bg-linear-to-b from-[#171232] via-[#1c153d] to-[#110c26] border border-indigo-300/20 shadow-2xl">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute -top-[18%] left-[10%] w-[26vw] h-[75%] rotate-[22deg] bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
-          <div className="absolute -top-[18%] right-[36%] w-[26vw] h-[75%] -rotate-[22deg] bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
+          <div className="absolute top-[-18%] left-[10%] w-[26vw] h-[75%] rotate-22 bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
+          <div className="absolute top-[-18%] right-[36%] w-[26vw] h-[75%] rotate-[-22deg] bg-linear-to-b from-amber-300/18 via-amber-400/6 to-transparent blur-2xl" />
         </div>
         {showCelebration && <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {Array.from({ length: 22 }, (_, i) => (
@@ -339,7 +353,7 @@ export default function TVView() {
                   <Avatar id={ranked[idx].avatar} frame={ranked[idx].frame} className={`${av} ${ring}`} />
                 </div>
                 {idx === 0 && (
-                  <span className="-mt-[.9vw] z-10 inline-flex items-center gap-[.25vw] rounded-full border border-amber-100/80 bg-linear-to-r from-amber-400 via-yellow-300 to-amber-400 px-[.8vw] py-[.12vw] text-[.85vw] font-extrabold tracking-wider text-amber-950 shadow-lg">
+                  <span className="mt-[-0.9vw] z-10 inline-flex items-center gap-[.25vw] rounded-full border border-amber-100/80 bg-linear-to-r from-amber-400 via-yellow-300 to-amber-400 px-[.8vw] py-[.12vw] text-[.85vw] font-extrabold tracking-wider text-amber-950 shadow-lg">
                     👑 CHAMPION
                   </span>
                 )}
@@ -673,6 +687,11 @@ export default function TVView() {
                   <Avatar id={f.avatar} className="w-[2vw] h-[2vw]" />
                   <span className="truncate"><b className="text-orange-200">{f.name}</b> <span className="text-white/90">{f.text}</span></span>
                 </div>))}
+              {typingBy && s.phase === 'DRAWING' && (
+                <div className="shrink-0 self-start flex items-center gap-[.45vw] rounded-full bg-white/8 border border-white/15 px-[.85vw] py-[.2vw] text-[.95vw] font-bold text-amber-200 animate-pulse">
+                  <span>✍️ {typingBy} is guessing…</span>
+                </div>
+              )}
             </div>
             {reacts.length > 0 && (
               <div className="pointer-events-none absolute right-[.6vw] bottom-[1vw] flex flex-col items-center gap-[.35vw]">
