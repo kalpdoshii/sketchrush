@@ -55,7 +55,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     ack(r ? { taken: [...r.players.values()].map(q => q.avatar), maxPlayers: roomStore.maxPlayersFor(r), locked: Boolean(r.locked) } : { error: 'Room not found' });
   });
 
-  on('player:join', ({ code, name, avatar, frame, spectate }, ack) => {
+  on('player:join', async ({ code, name, avatar, frame, spectate }, ack) => {
     const clean = cleanRoomCode(code);
     const r = clean ? roomStore.getRoom(clean) : null;
     const cleanedName = cleanName(name);
@@ -91,7 +91,10 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
 
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = getUserFromToken(rawCookieToken);
+    const account = await getUserFromToken(rawCookieToken);
+    if (Number.isInteger(chosenAvatar) && [...r.players.values()].some(q => q.avatar === chosenAvatar)) {
+      return ack({ error: 'That character was just taken. Pick another.' });
+    }
     const sessionToken = generateSessionToken();
     const p = {
       id: randomUUID(),
@@ -109,7 +112,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     bindSocketAuth(rawCookieToken, account);
   });
 
-  on('quick:join', ({ name }, ack) => {
+  on('quick:join', async ({ name }, ack) => {
     const cleanedName = cleanName(name);
     if (!cleanedName) return ack({ error: 'Enter your name.' });
     let r = roomStore.findOpenPublicRoom(engine.online);
@@ -119,11 +122,11 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
       r = roomStore.createRoom(nextCode, true);
       if (!r) return ack({ error: 'Server room limit reached. Try again later.' });
     }
-    const used = new Set([...r.players.values()].map(q => q.avatar));
-    const avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i)) ?? 0;
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = getUserFromToken(rawCookieToken);
+    const account = await getUserFromToken(rawCookieToken);
+    const used = new Set([...r.players.values()].map(q => q.avatar));
+    const avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i)) ?? 0;
     const sessionToken = generateSessionToken();
     const p = {
       id: randomUUID(),
@@ -141,7 +144,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     ack({ code: r.code, playerId: p.id, sessionToken });
   });
 
-  on('player:rejoin', ({ code, playerId, sessionToken }, ack) => {
+  on('player:rejoin', async ({ code, playerId, sessionToken }, ack) => {
     const clean = cleanRoomCode(code);
     const r = clean ? roomStore.getRoom(clean) : null;
     const p = r?.players.get(playerId);
@@ -152,7 +155,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     // Re-validate account session cookie on rejoin so stale sockets cannot keep revoked auth
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = getUserFromToken(rawCookieToken);
+    const account = await getUserFromToken(rawCookieToken);
     if (account && p.accountId && account.id === p.accountId) {
       bindSocketAuth(rawCookieToken, account);
     } else {

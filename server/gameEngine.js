@@ -584,7 +584,12 @@ export function createGameEngine(io, roomStore) {
       if (!ranked[0].isBot) recordWinnerScore(ranked[0].name, ranked[0].score);
     }
     recordFastestGuess(r.stats?.fastest);
-    saveHallOfFame();
+    Promise.resolve()
+      .then(() => saveHallOfFame())
+      .catch(err => {
+        const label = err?.code || err?.name || 'Error';
+        console.warn('[hallOfFame] Failed to persist hall of fame:', label);
+      });
     try {
       const mode = r.copycatMode ? 'copycat' : r.royaleMode ? 'royale' : r.relayMode ? 'relay' : r.blindMode ? 'blind' : r.teamMode ? 'team' : r.chaos ? 'chaos' : r.speedMode ? 'speed' : 'classic';
       const linked = [...r.players.values()].filter(p => !p.isBot && p.accountId).map(p => ({
@@ -596,7 +601,12 @@ export function createGameEngine(io, roomStore) {
       }));
       if (linked.length) {
         r.matchId ||= randomUUID();
-        recordMatchResult({ matchId: r.matchId, roomCode: r.code, mode, durationMs: 0, participants: linked });
+        Promise.resolve()
+          .then(() => recordMatchResult({ matchId: r.matchId, roomCode: r.code, mode, durationMs: 0, participants: linked }))
+          .catch(err => {
+            const label = err?.code || err?.name || 'Error';
+            console.warn('[progression] Failed to persist match result:', label);
+          });
       }
     } catch {}
     phase(r, 'GAME_OVER');

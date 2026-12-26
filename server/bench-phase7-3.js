@@ -6,7 +6,7 @@ import { spawn } from 'child_process';
 import { performance, monitorEventLoopDelay } from 'perf_hooks';
 import { io } from '../client/node_modules/socket.io-client/build/esm/index.js';
 
-import { initDatabase, closeDatabase, getDb } from './db.js';
+import { initAsyncDatabase, closeAsyncDatabase, getAsyncDb } from './db.js';
 import { createRoomStore } from './roomStore.js';
 import { getLeaderboard, searchUsers } from './social.js';
 import { getMatchHistory, recordMatchResult, claimDailyChallenge } from './progression.js';
@@ -26,75 +26,75 @@ function mb(bytes) {
   return Number((bytes / (1024 * 1024)).toFixed(2));
 }
 
-function cleanupTmp() {
-  try { closeDatabase(); } catch {}
+async function cleanupTmp() {
+  try { await closeAsyncDatabase(); } catch {}
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
 }
 
 async function benchSqlite() {
-  console.log('\n--- 1. SQLite Benchmark (500 users, 1,000 matches, 4,000 match_players) ---');
-  initDatabase(dbFile);
-  const db = getDb();
+  const db = await initAsyncDatabase({ customPath: dbFile });
+  console.log(`\n--- 1. Database Benchmark [driver=${db.driver}, local=true] (500 users, 1,000 matches, 4,000 match_players) ---`);
 
   const userIds = [];
   const tSeed = performance.now();
-  db.exec('BEGIN;');
-  const insUser = db.prepare(`
-    INSERT INTO users (id, username, display_name, is_guest, xp, level, matches_played, wins, losses, correct_guesses, created_at)
-    VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-  `);
   const now = Date.now();
-  for (let i = 0; i < 500; i++) {
-    const id = `u-${i}`;
-    userIds.push(id);
-    const xp = Math.floor(Math.random() * 5000);
-    const wins = Math.floor(Math.random() * 40);
-    const mp = wins + Math.floor(Math.random() * 40);
-    insUser.run(id, `user_${i}`, `Player ${i}`, xp, Math.max(1, Math.floor(xp / 250)), mp, wins, mp - wins, mp * 2, now - i * 60000);
-  }
-  const insMatch = db.prepare(`
-    INSERT INTO matches (id, room_code, mode, duration_ms, winner_user_id, player_count, created_at)
-    VALUES (?, ?, ?, 60000, ?, 4, ?)
-  `);
-  const insMp = db.prepare(`
-    INSERT INTO match_players (match_id, user_id, display_name, score, placement, correct_guesses, xp_earned)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (let m = 0; m < 1000; m++) {
-    const mid = `m-${m}`;
-    const ageMs = (m % 45) * 24 * 60 * 60 * 1000; // spread across 45 days
-    const base = (m * 4) % 500;
-    insMatch.run(mid, 'BNCH', m % 2 === 0 ? 'classic' : 'speed', userIds[base], now - ageMs);
-    for (let k = 0; k < 4; k++) {
-      const uid = userIds[(base + k) % 500];
-      insMp.run(mid, uid, `Player ${k}`, 500 - k * 100, k + 1, 3 - Math.min(3, k), k === 0 ? 120 : 50);
+  await db.transaction(async tx => {
+    for (let i = 0; i < 500; i++) {
+      const id = `u-${i}`;
+      userIds.push(id);
+      const xp = Math.floor(Math.random() * 5000);
+      const wins = Math.floor(Math.random() * 40);
+      const mp = wins + Math.floor(Math.random() * 40);
+      await tx.run(
+        `INSERT INTO users (id, username, display_name, is_guest, xp, level, matches_played, wins, losses, correct_guesses, created_at)
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, `user_${i}`, `Player ${i}`, xp, Math.max(1, Math.floor(xp / 250)), mp, wins, mp - wins, mp * 2, now - i * 60000]
+      );
     }
-  }
-  // Seed friendships for user 0
-  const insFr = db.prepare(`INSERT INTO friendships (requester_id, addressee_id, status, created_at, updated_at) VALUES (?, ?, 'accepted', ?, ?)`);
-  for (let i = 1; i <= 25; i++) {
-    insFr.run(userIds[0], userIds[i], now, now);
-  }
-  db.exec('COMMIT;');
+    for (let m = 0; m < 1000; m++) {
+      const mid = `m-${m}`;
+      const ageMs = (m % 45) * 24 * 60 * 60 * 1000; // spread across 45 days
+      const base = (m * 4) % 500;
+      await tx.run(
+        `INSERT INTO matches (id, room_code, mode, duration_ms, winner_user_id, player_count, created_at)
+         VALUES (?, ?, ?, 60000, ?, 4, ?)`,
+        [mid, 'BNCH', m % 2 === 0 ? 'classic' : 'speed', userIds[base], now - ageMs]
+      );
+      for (let k = 0; k < 4; k++) {
+        const uid = userIds[(base + k) % 500];
+        await tx.run(
+          `INSERT INTO match_players (match_id, user_id, display_name, score, placement, correct_guesses, xp_earned)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [mid, uid, `Player ${k}`, 500 - k * 100, k + 1, 3 - Math.min(3, k), k === 0 ? 120 : 50]
+        );
+      }
+    }
+    for (let i = 1; i <= 25; i++) {
+      await tx.run(
+        `INSERT INTO friendships (requester_id, addressee_id, status, created_at, updated_at) VALUES (?, ?, 'accepted', ?, ?)`,
+        [userIds[0], userIds[i], now, now]
+      );
+    }
+  });
   const seedMs = (performance.now() - tSeed).toFixed(2);
   console.log(`Seeded dataset in ${seedMs} ms (DB size: ${mb(fs.statSync(dbFile).size)} MB)`);
 
-  const timeOp = (label, runs, fn) => {
+  const timeOp = async (label, runs, fn) => {
     const samples = [];
     for (let i = 0; i < runs; i++) {
       const t0 = performance.now();
-      fn(i);
+      await fn(i);
       samples.push(performance.now() - t0);
     }
     console.log(`  ${label.padEnd(36)} p50=${percentile(samples, 50)}ms  p95=${percentile(samples, 95)}ms  max=${percentile(samples, 100)}ms (${runs} runs)`);
   };
 
-  timeOp('Leaderboard global all-time XP', 50, () => getLeaderboard({ scope: 'global', metric: 'xp', period: 'all', pageSize: 20 }));
-  timeOp('Leaderboard global weekly XP', 50, () => getLeaderboard({ scope: 'global', metric: 'xp', period: 'weekly', pageSize: 20 }));
-  timeOp('Leaderboard friends monthly wins', 50, () => getLeaderboard({ scope: 'friends', metric: 'wins', period: 'monthly', userId: userIds[0], pageSize: 20 }));
-  timeOp('Match history (user 0, limit 20)', 50, () => getMatchHistory(userIds[0], 20));
-  timeOp('User search ("user_12")', 50, () => searchUsers(userIds[0], 'user_12', 15));
-  timeOp('recordMatchResult (4 players tx)', 25, (i) => recordMatchResult({
+  await timeOp('Leaderboard global all-time XP', 50, () => getLeaderboard({ scope: 'global', metric: 'xp', period: 'all', pageSize: 20 }));
+  await timeOp('Leaderboard global weekly XP', 50, () => getLeaderboard({ scope: 'global', metric: 'xp', period: 'weekly', pageSize: 20 }));
+  await timeOp('Leaderboard friends monthly wins', 50, () => getLeaderboard({ scope: 'friends', metric: 'wins', period: 'monthly', userId: userIds[0], pageSize: 20 }));
+  await timeOp('Match history (user 0, limit 20)', 50, () => getMatchHistory(userIds[0], 20));
+  await timeOp('User search ("user_12")', 50, () => searchUsers(userIds[0], 'user_12', 15));
+  await timeOp('recordMatchResult (4 players tx)', 25, (i) => recordMatchResult({
     matchId: `bench-write-${i}-${crypto.randomUUID()}`,
     roomCode: 'WR01',
     mode: 'classic',
@@ -106,12 +106,12 @@ async function benchSqlite() {
       { userId: userIds[3], displayName: 'P3', score: 100, correctGuesses: 0 },
     ],
   }));
-  timeOp('claimDailyChallenge (unique date)', 10, (i) => {
+  await timeOp('claimDailyChallenge (unique date)', 10, (i) => {
     const d = new Date(Date.UTC(2026, 5, 1 + i));
-    claimDailyChallenge(userIds[0], d);
+    return claimDailyChallenge(userIds[0], d);
   });
 
-  closeDatabase();
+  await closeAsyncDatabase();
 }
 
 async function benchRooms() {

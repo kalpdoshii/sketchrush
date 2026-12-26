@@ -6,7 +6,7 @@ import http from 'http';
 import crypto from 'crypto';
 import express from 'express';
 
-import { initDatabase, closeDatabase, getDb } from './db.js';
+import { initAsyncDatabase, closeAsyncDatabase, getAsyncDb } from './db.js';
 import {
   createGuestUser,
   getUserFromToken,
@@ -22,9 +22,9 @@ import { createIpLimiter } from './routes/apiRoutes.js';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchrush-p72-'));
 const dbFile = path.join(tmpDir, 'test.db');
 
-function cleanup() {
+async function cleanup() {
   stopSessionCleanup();
-  try { closeDatabase(); } catch {}
+  try { await closeAsyncDatabase(); } catch {}
   for (const suffix of ['', '-wal', '-shm']) {
     const f = dbFile + suffix;
     if (fs.existsSync(f)) { try { fs.unlinkSync(f); } catch {} }
@@ -41,14 +41,14 @@ async function test(name, fn) {
 
 async function run() {
   console.log('Running SketchRush 2.0 Phase 7.2 reliability tests...');
-  initDatabase(dbFile);
+  await initAsyncDatabase({ customPath: dbFile });
 
   // 1. /health with DB available vs unavailable (no sensitive paths/stack leaked)
   await test('/health reports 200 dbOk:true when DB up and 503 dbOk:false when unavailable', async () => {
     const makeHealthApp = (checkDb) => {
       const app = express();
-      app.get('/health', (_, res) => {
-        const dbOk = Boolean(checkDb());
+      app.get('/health', async (_, res) => {
+        const dbOk = Boolean(await checkDb());
         res.status(dbOk ? 200 : 503).json({
           ok: true,
           dbOk,
@@ -61,7 +61,7 @@ async function run() {
       return app;
     };
 
-    const s1 = http.createServer(makeHealthApp(() => getDb()));
+    const s1 = http.createServer(makeHealthApp(() => getAsyncDb()?.healthCheck()));
     await new Promise(r => s1.listen(0, '127.0.0.1', r));
     try {
       const res = await fetch(`http://127.0.0.1:${s1.address().port}/health`);
@@ -88,16 +88,18 @@ async function run() {
   });
 
   // 2. Expired session pruning preserves active sessions & duplicate timer guard works
-  await test('pruneExpiredSessions removes only expired sessions and preserves active ones', () => {
-    const g = createGuestUser('PruneGuest', 0);
+  await test('pruneExpiredSessions removes only expired sessions and preserves active ones', async () => {
+    const g = await createGuestUser('PruneGuest', 0);
     const activeToken = g.token;
     const expHash = crypto.createHash('sha256').update('expired-raw-token').digest('hex');
-    getDb().prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-      .run(expHash, g.user.id, Date.now() - 5000, Date.now() - 10000);
+    await getAsyncDb().run(
+      'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+      [expHash, g.user.id, Date.now() - 5000, Date.now() - 10000]
+    );
 
-    const pruned = pruneExpiredSessions();
+    const pruned = await pruneExpiredSessions();
     assert.strictEqual(pruned, 1);
-    assert.ok(getUserFromToken(activeToken), 'Active session must be preserved');
+    assert.ok(await getUserFromToken(activeToken), 'Active session must be preserved');
 
     // Duplicate startSessionCleanup returns same timer handle
     const t1 = startSessionCleanup(60000);
@@ -106,26 +108,27 @@ async function run() {
     stopSessionCleanup();
 
     // Logout & account deletion revoke cleanly
-    revokeSession(activeToken);
-    assert.strictEqual(getUserFromToken(activeToken), null);
-    const g2 = createGuestUser('DelGuest', 0);
-    deleteAccount(g2.user.id);
-    assert.strictEqual(getUserFromToken(g2.token), null);
+    await revokeSession(activeToken);
+    assert.strictEqual(await getUserFromToken(activeToken), null);
+    const g2 = await createGuestUser('DelGuest', 0);
+    await deleteAccount(g2.user.id);
+    assert.strictEqual(await getUserFromToken(g2.token), null);
   });
 
   // 3. SQLite transaction rollback leaves zero partial rows
-  await test('SQLite transaction rollback leaves zero partial rows', () => {
-    const db = getDb();
+  await test('SQLite transaction rollback leaves zero partial rows', async () => {
+    const db = getAsyncDb();
     const id = 'tx-rollback-' + crypto.randomUUID();
-    db.exec('BEGIN;');
-    try {
-      db.prepare('INSERT INTO users (id, username, display_name, is_guest, created_at) VALUES (?, ?, ?, 1, ?)')
-        .run(id, 'tx_rb_user', 'Rollback', Date.now());
-      throw new Error('simulated failure');
-    } catch {
-      db.exec('ROLLBACK;');
-    }
-    const row = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+    await assert.rejects(() =>
+      db.transaction(async tx => {
+        await tx.run(
+          'INSERT INTO users (id, username, display_name, is_guest, created_at) VALUES (?, ?, ?, 1, ?)',
+          [id, 'tx_rb_user', 'Rollback', Date.now()]
+        );
+        throw new Error('simulated failure');
+      })
+    );
+    const row = await db.get('SELECT id FROM users WHERE id = ?', [id]);
     assert.strictEqual(row, undefined);
   });
 
@@ -167,6 +170,80 @@ async function run() {
     store.deleteRoom('CLN1', () => { cleaned = true; });
     assert.strictEqual(cleaned, true);
     assert.strictEqual(store.size(), 0);
+  });
+
+  // 6. Stage 2.3: startSessionCleanup handles sync throws & async rejections safely
+  await test('startSessionCleanup catches sync throws and rejections, logs safe label only, and keeps ticking', async () => {
+    const origSetInterval = globalThis.setInterval;
+    const origClearInterval = globalThis.clearInterval;
+    const origWarn = console.warn;
+    const warnings = [];
+    const unhandled = [];
+    let tickFn = null;
+    let fakeCleared = false;
+    let calls = 0;
+
+    const onUnhandled = err => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    console.warn = (...args) => warnings.push(args.join(' '));
+    globalThis.setInterval = (fn) => {
+      tickFn = fn;
+      return { unref() {} };
+    };
+    globalThis.clearInterval = () => {
+      fakeCleared = true;
+      tickFn = null;
+    };
+
+    try {
+      const secret = 'SUPER_SECRET_TOKEN_XYZ_123';
+      const fakeCleanup = () => {
+        calls++;
+        if (calls === 1) {
+          const e = new Error(`DB boom ${secret}`);
+          e.code = 'SQLITE_BUSY';
+          return Promise.reject(e);
+        }
+        if (calls === 2) {
+          const e = new TypeError(`Sync boom ${secret}`);
+          throw e;
+        }
+        return Promise.resolve(0);
+      };
+
+      stopSessionCleanup();
+      startSessionCleanup(60000, fakeCleanup);
+      assert.strictEqual(typeof tickFn, 'function', 'setInterval callback must be registered');
+
+      // Tick 1: async rejection
+      tickFn();
+      await new Promise(resolve => setImmediate(resolve));
+      // Tick 2: synchronous throw
+      tickFn();
+      await new Promise(resolve => setImmediate(resolve));
+      // Tick 3: succeeds after prior failures (timer stays operational)
+      tickFn();
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.strictEqual(calls, 3, 'Timer must invoke cleanup again after failures');
+      assert.strictEqual(warnings.length, 2, 'Should emit exactly 2 warnings (one per failure)');
+      assert.ok(warnings[0].includes('SQLITE_BUSY'), 'Warning 1 must include safe err.code label');
+      assert.ok(warnings[1].includes('TypeError'), 'Warning 2 must include safe err.name label');
+      for (const w of warnings) {
+        assert.ok(!w.includes(secret), 'Warning must never leak secret/message');
+        assert.ok(!w.includes('DB boom') && !w.includes('Sync boom'), 'Warning must never leak raw error message');
+      }
+      assert.strictEqual(unhandled.length, 0, 'Must not emit unhandledRejection');
+
+      stopSessionCleanup();
+      assert.strictEqual(fakeCleared, true, 'stopSessionCleanup must clear the timer');
+    } finally {
+      stopSessionCleanup();
+      globalThis.setInterval = origSetInterval;
+      globalThis.clearInterval = origClearInterval;
+      console.warn = origWarn;
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   console.log(`\nALL ${passed} PHASE 7.2 TESTS PASSED`);

@@ -223,33 +223,41 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
     room.turnTimer.unref?.();
   }
 
-  function finalizeGameEnded(room) {
+  async function finalizeGameEnded(room) {
     clearTimeout(room.turnTimer);
     room.turnTimer = null;
     room.turnDeadline = null;
     room.phase = 'ENDED';
-    saveChaseMatch(room);
     emitStatePerPlayer(room);
     io.to(roomChannel(room.code)).emit('chase:ended', {
       roomCode: room.code,
       winnerRole: room.gameState?.winnerRole || null,
       endReason: room.gameState?.endReason || null,
     });
+    try {
+      await saveChaseMatch(room);
+    } catch (err) {
+      const label = err?.code || err?.name || 'Error';
+      console.warn('[chase:persistence] Match persistence failed:', label);
+    }
   }
 
-  function currentAccountId() {
+  async function currentAccountId() {
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
-    const account = getUserFromToken(cookies[SESSION_COOKIE]);
+    const account = await getUserFromToken(cookies[SESSION_COOKIE]);
     return account?.id || null;
   }
 
-  on('chase:room:create', (data, ack) => {
+  on('chase:room:create', async (data, ack) => {
     const eligible = canStartNewPlayerMembership();
     if (!eligible.ok) return ack({ error: eligible.error });
     const name = cleanName(data.name);
     if (!name) return ack({ error: 'Enter your display name.' });
     const avatar = Number.isInteger(data.avatar) && data.avatar >= 0 && data.avatar < AVATAR_COUNT ? data.avatar : 0;
-    const created = chaseRoomStore.createRoom({ hostName: name, hostAvatar: avatar, hostAccountId: currentAccountId() });
+    const hostAccountId = await currentAccountId();
+    const recheck = canStartNewPlayerMembership();
+    if (!recheck.ok) return ack({ error: recheck.error });
+    const created = chaseRoomStore.createRoom({ hostName: name, hostAvatar: avatar, hostAccountId });
     if (!created) return ack({ error: 'CHASE INDIA room limit reached. Try again later.' });
     const { room, player, sessionToken } = created;
     joinSocketToPlayer(room, player);
@@ -257,7 +265,7 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
     emitStatePerPlayer(room);
   });
 
-  on('chase:room:join', (data, ack) => {
+  on('chase:room:join', async (data, ack) => {
     const eligible = canStartNewPlayerMembership();
     if (!eligible.ok) return ack({ error: eligible.error });
     const code = cleanRoomCode(data.code);
@@ -269,7 +277,10 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
     const avatar = Number.isInteger(data.avatar) && data.avatar >= 0 && data.avatar < AVATAR_COUNT
       ? data.avatar
       : room.players.size % AVATAR_COUNT;
-    const added = chaseRoomStore.addPlayer(room, { name, avatar, accountId: currentAccountId() });
+    const accountId = await currentAccountId();
+    const recheck = canStartNewPlayerMembership();
+    if (!recheck.ok) return ack({ error: recheck.error });
+    const added = chaseRoomStore.addPlayer(room, { name, avatar, accountId });
     if (added.error) return ack({ error: added.error });
     joinSocketToPlayer(room, added.player);
     ack({ ok: true, code: room.code, playerId: added.player.id, sessionToken: added.sessionToken });

@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'crypto';
-import { getDb } from './db.js';
-import { IS_PROD } from './config.js';
-import { ALLOWED_FRAMES, AVATAR_COUNT } from './config.js';
+import { getAsyncDb } from './db.js';
+import { IS_PROD, ALLOWED_FRAMES, AVATAR_COUNT } from './config.js';
 
 export const SESSION_COOKIE = 'sr_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -101,39 +100,49 @@ export function publicUser(row, { includePrivate = false } = {}) {
   return base;
 }
 
-export function createSession(userId, ttlMs = SESSION_TTL_MS) {
-  const db = getDb();
+export async function createSession(userId, ttlMs = SESSION_TTL_MS) {
+  const db = getAsyncDb();
   if (!db) return null;
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run(hashToken(token), userId, now + ttlMs, now);
+  await db.run(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    [hashToken(token), userId, now + ttlMs, now]
+  );
   return token;
 }
 
-export function revokeSession(token) {
-  const db = getDb();
+export async function revokeSession(token) {
+  const db = getAsyncDb();
   if (!db || !token) return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(token)]);
 }
 
 let sessionCleanupTimer = null;
 
-export function pruneExpiredSessions(now = Date.now()) {
-  const db = getDb();
+export async function pruneExpiredSessions(now = Date.now()) {
+  const db = getAsyncDb();
   if (!db) return 0;
   try {
-    const res = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+    const res = await db.run('DELETE FROM sessions WHERE expires_at <= ?', [now]);
     return res?.changes || 0;
   } catch (err) {
-    console.warn('[auth] Failed to prune expired sessions:', err?.message || err);
+    const label = err?.code || err?.name || 'Error';
+    console.warn('[auth] Failed to prune expired sessions:', label);
     return 0;
   }
 }
 
-export function startSessionCleanup(intervalMs = 15 * 60 * 1000) {
+export function startSessionCleanup(intervalMs = 15 * 60 * 1000, runCleanup = pruneExpiredSessions) {
   if (sessionCleanupTimer) return sessionCleanupTimer;
-  sessionCleanupTimer = setInterval(() => { pruneExpiredSessions(); }, intervalMs);
+  sessionCleanupTimer = setInterval(() => {
+    Promise.resolve()
+      .then(() => runCleanup())
+      .catch(err => {
+        const label = err?.code || err?.name || 'Error';
+        console.warn('[auth] Periodic session cleanup failed:', label);
+      });
+  }, intervalMs);
   sessionCleanupTimer.unref?.();
   return sessionCleanupTimer;
 }
@@ -145,31 +154,34 @@ export function stopSessionCleanup() {
   }
 }
 
-export function getUserFromToken(token) {
-  const db = getDb();
+export async function getUserFromToken(token) {
+  const db = getAsyncDb();
   if (!db || !token) return null;
   const now = Date.now();
-  const row = db.prepare(`
-    SELECT u.*, s.expires_at
-    FROM sessions s
-    JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ?
-  `).get(hashToken(token));
+  const row = await db.get(
+    `
+      SELECT u.*, s.expires_at
+      FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ?
+    `,
+    [hashToken(token)]
+  );
   if (!row) return null;
   if (row.expires_at <= now) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+    await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(token)]);
     return null;
   }
   return row;
 }
 
-export function getUserFromRequest(req) {
+export async function getUserFromRequest(req) {
   const cookies = parseCookies(req.headers?.cookie || '');
   return getUserFromToken(cookies[SESSION_COOKIE]);
 }
 
-export function createGuestUser(displayName = 'Guest', avatar = 0) {
-  const db = getDb();
+export async function createGuestUser(displayName = 'Guest', avatar = 0) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const id = randomUUID();
   const suffix = randomBytes(4).toString('hex');
@@ -177,19 +189,28 @@ export function createGuestUser(displayName = 'Guest', avatar = 0) {
   const cleanName = sanitizeDisplayName(displayName) || `Guest ${suffix.slice(0, 4)}`;
   const safeAvatar = Number.isInteger(avatar) && avatar >= 0 && avatar < AVATAR_COUNT ? avatar : 0;
   const now = Date.now();
+  const token = randomBytes(32).toString('base64url');
 
-  db.prepare(`
-    INSERT INTO users (id, username, display_name, password_hash, is_guest, avatar, created_at)
-    VALUES (?, ?, ?, NULL, 1, ?, ?)
-  `).run(id, username, cleanName, safeAvatar, now);
+  const user = await db.transaction(async tx => {
+    await tx.run(
+      `
+        INSERT INTO users (id, username, display_name, password_hash, is_guest, avatar, created_at)
+        VALUES (?, ?, ?, NULL, 1, ?, ?)
+      `,
+      [id, username, cleanName, safeAvatar, now]
+    );
+    await tx.run(
+      'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+      [hashToken(token), id, now + SESSION_TTL_MS, now]
+    );
+    return tx.get('SELECT * FROM users WHERE id = ?', [id]);
+  });
 
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-  const token = createSession(id);
   return { user: publicUser(user, { includePrivate: true }), token };
 }
 
-export function registerUser({ username, displayName, password, avatar = 0 }) {
-  const db = getDb();
+export async function registerUser({ username, displayName, password, avatar = 0 }) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const uname = normalizeUsername(username);
   if (!USERNAME_RE.test(uname)) {
@@ -198,33 +219,42 @@ export function registerUser({ username, displayName, password, avatar = 0 }) {
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
     return { error: 'Password must be 8–128 characters.' };
   }
-  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+  const existing = await db.get('SELECT id FROM users WHERE username = ?', [uname]);
   if (existing) return { error: 'That username is already taken.' };
 
   const id = randomUUID();
   const cleanName = sanitizeDisplayName(displayName) || uname;
   const safeAvatar = Number.isInteger(avatar) && avatar >= 0 && avatar < AVATAR_COUNT ? avatar : 0;
   const now = Date.now();
+  const token = randomBytes(32).toString('base64url');
+  const pwHash = hashPassword(password);
 
   try {
-    db.prepare(`
-      INSERT INTO users (id, username, display_name, password_hash, is_guest, avatar, created_at)
-      VALUES (?, ?, ?, ?, 0, ?, ?)
-    `).run(id, uname, cleanName, hashPassword(password), safeAvatar, now);
+    const user = await db.transaction(async tx => {
+      await tx.run(
+        `
+          INSERT INTO users (id, username, display_name, password_hash, is_guest, avatar, created_at)
+          VALUES (?, ?, ?, ?, 0, ?, ?)
+        `,
+        [id, uname, cleanName, pwHash, safeAvatar, now]
+      );
+      await tx.run(
+        'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        [hashToken(token), id, now + SESSION_TTL_MS, now]
+      );
+      return tx.get('SELECT * FROM users WHERE id = ?', [id]);
+    });
+    return { user: publicUser(user, { includePrivate: true }), token };
   } catch (err) {
     if (String(err?.message || '').includes('UNIQUE')) {
       return { error: 'That username is already taken.' };
     }
     throw err;
   }
-
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-  const token = createSession(id);
-  return { user: publicUser(user, { includePrivate: true }), token };
 }
 
-export function upgradeGuestUser(guestUser, { username, displayName, password }) {
-  const db = getDb();
+export async function upgradeGuestUser(guestUser, { username, displayName, password }) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   if (!guestUser || !guestUser.is_guest) return { error: 'Only guest accounts can be upgraded.' };
   const uname = normalizeUsername(username);
@@ -234,57 +264,66 @@ export function upgradeGuestUser(guestUser, { username, displayName, password })
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
     return { error: 'Password must be 8–128 characters.' };
   }
-  const conflict = db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').get(uname, guestUser.id);
-  if (conflict) return { error: 'That username is already taken.' };
 
   const cleanName = sanitizeDisplayName(displayName) || guestUser.display_name || uname;
-  let result;
-  db.exec('BEGIN;');
+  const pwHash = hashPassword(password);
+  const newToken = randomBytes(32).toString('base64url');
+  const now = Date.now();
+
   try {
-    result = db.prepare(`
-      UPDATE users
-      SET username = ?, display_name = ?, password_hash = ?, is_guest = 0
-      WHERE id = ? AND is_guest = 1
-    `).run(uname, cleanName, hashPassword(password), guestUser.id);
-    if (!result || result.changes !== 1) {
-      db.exec('ROLLBACK;');
-      return { error: 'Only guest accounts can be upgraded.' };
-    }
-    // Rotate session: invalidate all prior guest sessions and issue a fresh token
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(guestUser.id);
-    db.exec('COMMIT;');
+    const outcome = await db.transaction(async tx => {
+      const conflict = await tx.get('SELECT id FROM users WHERE username = ? AND id != ?', [uname, guestUser.id]);
+      if (conflict) return { error: 'That username is already taken.' };
+
+      const result = await tx.run(
+        `
+          UPDATE users
+          SET username = ?, display_name = ?, password_hash = ?, is_guest = 0
+          WHERE id = ? AND is_guest = 1
+        `,
+        [uname, cleanName, pwHash, guestUser.id]
+      );
+      if (!result || result.changes !== 1) {
+        return { error: 'Only guest accounts can be upgraded.' };
+      }
+
+      // Rotate session atomically: invalidate all prior guest sessions and issue fresh token
+      await tx.run('DELETE FROM sessions WHERE user_id = ?', [guestUser.id]);
+      await tx.run(
+        'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        [hashToken(newToken), guestUser.id, now + SESSION_TTL_MS, now]
+      );
+      const updated = await tx.get('SELECT * FROM users WHERE id = ?', [guestUser.id]);
+      return { user: publicUser(updated, { includePrivate: true }), token: newToken };
+    });
+    return outcome;
   } catch (err) {
-    try { db.exec('ROLLBACK;'); } catch {}
     if (String(err?.message || '').includes('UNIQUE')) {
       return { error: 'That username is already taken.' };
     }
     throw err;
   }
-
-  const token = createSession(guestUser.id);
-  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(guestUser.id);
-  return { user: publicUser(updated, { includePrivate: true }), token };
 }
 
-export function loginUser({ username, password }) {
-  const db = getDb();
+export async function loginUser({ username, password }) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const uname = normalizeUsername(username);
   if (!uname || typeof password !== 'string' || password.length === 0 || password.length > 128) {
     return { error: 'Invalid username or password.' };
   }
-  const row = db.prepare('SELECT * FROM users WHERE username = ?').get(uname);
+  const row = await db.get('SELECT * FROM users WHERE username = ?', [uname]);
   if (!row || row.is_guest || !verifyPassword(password, row.password_hash)) {
     return { error: 'Invalid username or password.' };
   }
-  const token = createSession(row.id);
+  const token = await createSession(row.id);
   return { user: publicUser(row, { includePrivate: true }), token };
 }
 
-export function updateProfile(userId, patch = {}) {
-  const db = getDb();
+export async function updateProfile(userId, patch = {}) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  const cur = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const cur = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   if (!cur) return { error: 'Account not found.' };
 
   const displayName = patch.displayName !== undefined ? (sanitizeDisplayName(patch.displayName) || cur.display_name) : cur.display_name;
@@ -293,16 +332,18 @@ export function updateProfile(userId, patch = {}) {
   const frame = ALLOWED_FRAMES.has(patch.frame) ? patch.frame : cur.frame;
   const privacy = ['public', 'friends', 'private'].includes(patch.privacy) ? patch.privacy : cur.privacy;
 
-  db.prepare('UPDATE users SET display_name = ?, bio = ?, avatar = ?, frame = ?, privacy = ? WHERE id = ?')
-    .run(displayName, bio, avatar, frame, privacy, userId);
+  await db.run(
+    'UPDATE users SET display_name = ?, bio = ?, avatar = ?, frame = ?, privacy = ? WHERE id = ?',
+    [displayName, bio, avatar, frame, privacy, userId]
+  );
 
-  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const updated = await db.get('SELECT * FROM users WHERE id = ?', [userId]);
   return { user: publicUser(updated, { includePrivate: true }) };
 }
 
-export function deleteAccount(userId) {
-  const db = getDb();
+export async function deleteAccount(userId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  await db.run('DELETE FROM users WHERE id = ?', [userId]);
   return { ok: true };
 }

@@ -1,179 +1,233 @@
 import { randomUUID } from 'crypto';
-import { getDb } from './db.js';
+import { getAsyncDb } from './db.js';
 import { publicUser, normalizeUsername } from './auth.js';
 import { unlockAchievement } from './progression.js';
 
-export function isBlocked(a, b) {
-  const db = getDb();
+export async function isBlocked(a, b) {
+  const db = getAsyncDb();
   if (!db || !a || !b) return false;
-  return Boolean(db.prepare('SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)').get(a, b, b, a));
+  const row = await db.get(
+    'SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)',
+    [a, b, b, a]
+  );
+  return Boolean(row);
 }
 
-export function areFriends(a, b) {
-  const db = getDb();
+export async function areFriends(a, b) {
+  const db = getAsyncDb();
   if (!db || !a || !b) return false;
-  return Boolean(db.prepare(`
-    SELECT 1 FROM friendships
-    WHERE status = 'accepted'
-      AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
-  `).get(a, b, b, a));
+  const row = await db.get(
+    `
+      SELECT 1 FROM friendships
+      WHERE status = 'accepted'
+        AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+    `,
+    [a, b, b, a]
+  );
+  return Boolean(row);
 }
 
-export function searchUsers(viewerId, query = '', limit = 15) {
-  const db = getDb();
+export async function searchUsers(viewerId, query = '', limit = 15) {
+  const db = getAsyncDb();
   if (!db) return [];
   const q = normalizeUsername(query);
   if (q.length < 2) return [];
-  const rows = db.prepare(`
-    SELECT id, username, display_name, is_guest, avatar, frame, bio, privacy, xp, level,
-           matches_played, wins, losses, correct_guesses, avg_guess_ms, favourite_mode, daily_streak, created_at
-    FROM users
-    WHERE username LIKE ? AND id != ?
-    ORDER BY wins DESC, xp DESC
-    LIMIT ?
-  `).all(`%${q}%`, viewerId || '', Math.min(25, Math.max(1, limit)));
+  const rows = await db.all(
+    `
+      SELECT id, username, display_name, is_guest, avatar, frame, bio, privacy, xp, level,
+             matches_played, wins, losses, correct_guesses, avg_guess_ms, favourite_mode, daily_streak, created_at
+      FROM users
+      WHERE username LIKE ? AND id != ?
+      ORDER BY wins DESC, xp DESC
+      LIMIT ?
+    `,
+    [`%${q}%`, viewerId || '', Math.min(25, Math.max(1, limit))]
+  );
 
-  return rows
-    .filter(r => !isBlocked(viewerId, r.id) && r.privacy !== 'private')
-    .map(r => publicUser(r));
+  const visible = [];
+  for (const r of rows) {
+    if (r.privacy === 'private') continue;
+    if (await isBlocked(viewerId, r.id)) continue;
+    visible.push(publicUser(r));
+  }
+  return visible;
 }
 
-export function getProfileForViewer(viewerId, targetUsername) {
-  const db = getDb();
+export async function getProfileForViewer(viewerId, targetUsername) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const uname = normalizeUsername(targetUsername);
-  const row = db.prepare('SELECT * FROM users WHERE username = ?').get(uname);
+  const row = await db.get('SELECT * FROM users WHERE username = ?', [uname]);
   if (!row) return { error: 'Profile not found.' };
   if (viewerId === row.id) return { user: publicUser(row, { includePrivate: true }) };
-  if (isBlocked(viewerId, row.id)) return { error: 'Profile not found.' };
+  if (await isBlocked(viewerId, row.id)) return { error: 'Profile not found.' };
   if (row.privacy === 'private') return { error: 'This profile is private.' };
-  if (row.privacy === 'friends' && !areFriends(viewerId, row.id)) {
+  if (row.privacy === 'friends' && !(await areFriends(viewerId, row.id))) {
     return { error: 'This profile is visible to friends only.' };
   }
   return { user: publicUser(row) };
 }
 
-export function sendFriendRequest(requesterId, targetUsername) {
-  const db = getDb();
+export async function sendFriendRequest(requesterId, targetUsername) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const uname = normalizeUsername(targetUsername);
-  const target = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+  const target = await db.get('SELECT id FROM users WHERE username = ?', [uname]);
   if (!target) return { error: 'User not found.' };
   if (target.id === requesterId) return { error: 'Cannot add yourself as a friend.' };
-  if (isBlocked(requesterId, target.id)) return { error: 'Cannot send friend request to this user.' };
+  if (await isBlocked(requesterId, target.id)) return { error: 'Cannot send friend request to this user.' };
 
-  const existing = db.prepare(`
-    SELECT * FROM friendships
-    WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)
-  `).get(requesterId, target.id, target.id, requesterId);
+  const existing = await db.get(
+    `
+      SELECT * FROM friendships
+      WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)
+    `,
+    [requesterId, target.id, target.id, requesterId]
+  );
   if (existing) {
     return { error: existing.status === 'accepted' ? 'Already friends.' : 'Friend request already pending.' };
   }
 
   const now = Date.now();
-  db.prepare(`
-    INSERT INTO friendships (requester_id, addressee_id, status, created_at, updated_at)
-    VALUES (?, ?, 'pending', ?, ?)
-  `).run(requesterId, target.id, now, now);
+  await db.run(
+    `
+      INSERT INTO friendships (requester_id, addressee_id, status, created_at, updated_at)
+      VALUES (?, ?, 'pending', ?, ?)
+    `,
+    [requesterId, target.id, now, now]
+  );
   return { ok: true, targetId: target.id };
 }
 
-export function respondFriendRequest(userId, requesterId, action) {
-  const db = getDb();
+export async function respondFriendRequest(userId, requesterId, action) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  const row = db.prepare(`
-    SELECT * FROM friendships WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'
-  `).get(requesterId, userId);
+  const row = await db.get(
+    `SELECT * FROM friendships WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'`,
+    [requesterId, userId]
+  );
   if (!row) return { error: 'Friend request not found.' };
 
   if (action === 'accept') {
-    db.prepare(`UPDATE friendships SET status = 'accepted', updated_at = ? WHERE requester_id = ? AND addressee_id = ?`)
-      .run(Date.now(), requesterId, userId);
-    unlockAchievement(userId, 'social_butterfly');
-    unlockAchievement(requesterId, 'social_butterfly');
+    await db.run(
+      `UPDATE friendships SET status = 'accepted', updated_at = ? WHERE requester_id = ? AND addressee_id = ?`,
+      [Date.now(), requesterId, userId]
+    );
+    await unlockAchievement(userId, 'social_butterfly');
+    await unlockAchievement(requesterId, 'social_butterfly');
     return { ok: true, status: 'accepted' };
   }
-  db.prepare('DELETE FROM friendships WHERE requester_id = ? AND addressee_id = ?').run(requesterId, userId);
+  await db.run('DELETE FROM friendships WHERE requester_id = ? AND addressee_id = ?', [requesterId, userId]);
   return { ok: true, status: 'rejected' };
 }
 
-export function cancelFriendRequest(userId, addresseeId) {
-  const db = getDb();
+export async function cancelFriendRequest(userId, addresseeId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  db.prepare(`DELETE FROM friendships WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'`)
-    .run(userId, addresseeId);
+  await db.run(
+    `DELETE FROM friendships WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'`,
+    [userId, addresseeId]
+  );
   return { ok: true };
 }
 
-export function removeFriend(userId, friendId) {
-  const db = getDb();
+export async function removeFriend(userId, friendId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  db.prepare(`
-    DELETE FROM friendships
-    WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)
-  `).run(userId, friendId, friendId, userId);
+  await db.run(
+    `
+      DELETE FROM friendships
+      WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)
+    `,
+    [userId, friendId, friendId, userId]
+  );
   return { ok: true };
 }
 
-export function listFriendsAndRequests(userId) {
-  const db = getDb();
+export async function listFriendsAndRequests(userId) {
+  const db = getAsyncDb();
   if (!db) return { friends: [], incoming: [], outgoing: [] };
-  const friends = db.prepare(`
-    SELECT u.*
-    FROM friendships f
-    JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
-    WHERE f.status = 'accepted' AND (f.requester_id = ? OR f.addressee_id = ?)
-    ORDER BY u.display_name ASC
-  `).all(userId, userId, userId).map(r => publicUser(r));
+  const friendsRows = await db.all(
+    `
+      SELECT u.*
+      FROM friendships f
+      JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
+      WHERE f.status = 'accepted' AND (f.requester_id = ? OR f.addressee_id = ?)
+      ORDER BY u.display_name ASC
+    `,
+    [userId, userId, userId]
+  );
 
-  const incoming = db.prepare(`
-    SELECT u.* FROM friendships f
-    JOIN users u ON u.id = f.requester_id
-    WHERE f.addressee_id = ? AND f.status = 'pending'
-    ORDER BY f.created_at DESC
-  `).all(userId).map(r => publicUser(r));
+  const incomingRows = await db.all(
+    `
+      SELECT u.* FROM friendships f
+      JOIN users u ON u.id = f.requester_id
+      WHERE f.addressee_id = ? AND f.status = 'pending'
+      ORDER BY f.created_at DESC
+    `,
+    [userId]
+  );
 
-  const outgoing = db.prepare(`
-    SELECT u.* FROM friendships f
-    JOIN users u ON u.id = f.addressee_id
-    WHERE f.requester_id = ? AND f.status = 'pending'
-    ORDER BY f.created_at DESC
-  `).all(userId).map(r => publicUser(r));
+  const outgoingRows = await db.all(
+    `
+      SELECT u.* FROM friendships f
+      JOIN users u ON u.id = f.addressee_id
+      WHERE f.requester_id = ? AND f.status = 'pending'
+      ORDER BY f.created_at DESC
+    `,
+    [userId]
+  );
 
-  return { friends, incoming, outgoing };
+  return {
+    friends: friendsRows.map(r => publicUser(r)),
+    incoming: incomingRows.map(r => publicUser(r)),
+    outgoing: outgoingRows.map(r => publicUser(r)),
+  };
 }
 
-export function blockUser(blockerId, targetId) {
-  const db = getDb();
+export async function blockUser(blockerId, targetId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   if (!targetId || targetId === blockerId) return { error: 'Invalid user.' };
-  removeFriend(blockerId, targetId);
-  db.prepare('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)')
-    .run(blockerId, targetId, Date.now());
+  await db.transaction(async tx => {
+    await tx.run(
+      `
+        DELETE FROM friendships
+        WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)
+      `,
+      [blockerId, targetId, targetId, blockerId]
+    );
+    await tx.run(
+      'INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
+      [blockerId, targetId, Date.now()]
+    );
+  });
   return { ok: true };
 }
 
-export function unblockUser(blockerId, targetId) {
-  const db = getDb();
+export async function unblockUser(blockerId, targetId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  db.prepare('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?').run(blockerId, targetId);
+  await db.run('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?', [blockerId, targetId]);
   return { ok: true };
 }
 
-export function reportUser(reporterId, targetId, reason, details = '') {
-  const db = getDb();
+export async function reportUser(reporterId, targetId, reason, details = '') {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   if (!targetId || targetId === reporterId) return { error: 'Invalid report target.' };
   const cleanReason = String(reason || '').trim().slice(0, 60);
   if (!cleanReason) return { error: 'Reason is required.' };
   const id = randomUUID();
-  db.prepare('INSERT INTO reports (id, reporter_id, reported_id, reason, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, reporterId, targetId, cleanReason, String(details || '').trim().slice(0, 400), Date.now());
+  await db.run(
+    'INSERT INTO reports (id, reporter_id, reported_id, reason, details, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, reporterId, targetId, cleanReason, String(details || '').trim().slice(0, 400), Date.now()]
+  );
   return { ok: true, id };
 }
 
-export function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all', userId = null, page = 1, pageSize = 20 } = {}) {
-  const db = getDb();
+export async function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all', userId = null, page = 1, pageSize = 20 } = {}) {
+  const db = getAsyncDb();
   if (!db) return { entries: [], page: 1, total: 0 };
   const safeSize = Math.min(50, Math.max(1, Number(pageSize) || 20));
   const safePage = Math.max(1, Number(page) || 1);
@@ -192,19 +246,22 @@ export function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all'
     const params = (scope === 'friends' && userId)
       ? [since, userId, userId, userId, safeSize, offset]
       : [since, safeSize, offset];
-    const rows = db.prepare(`
-      SELECT u.id, u.username, u.display_name, u.avatar, u.frame,
-             COALESCE(SUM(mp.xp_earned), 0) AS xp,
-             COALESCE(SUM(CASE WHEN mp.placement = 1 AND mp.score > 0 THEN 1 ELSE 0 END), 0) AS wins,
-             COUNT(mp.match_id) AS matches_played
-      FROM users u
-      JOIN match_players mp ON mp.user_id = u.id
-      JOIN matches m ON m.id = mp.match_id
-      WHERE m.created_at >= ? ${friendsClause}
-      GROUP BY u.id
-      ORDER BY ${orderCol}, u.username ASC
-      LIMIT ? OFFSET ?
-    `).all(...params);
+    const rows = await db.all(
+      `
+        SELECT u.id, u.username, u.display_name, u.avatar, u.frame,
+               COALESCE(SUM(mp.xp_earned), 0) AS xp,
+               COALESCE(SUM(CASE WHEN mp.placement = 1 AND mp.score > 0 THEN 1 ELSE 0 END), 0) AS wins,
+               COUNT(mp.match_id) AS matches_played
+        FROM users u
+        JOIN match_players mp ON mp.user_id = u.id
+        JOIN matches m ON m.id = mp.match_id
+        WHERE m.created_at >= ? ${friendsClause}
+        GROUP BY u.id
+        ORDER BY ${orderCol}, u.username ASC
+        LIMIT ? OFFSET ?
+      `,
+      params
+    );
     return {
       entries: rows.map((r, i) => ({
         rank: offset + i + 1,
@@ -224,16 +281,19 @@ export function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all'
 
   const orderCol = metric === 'wins' ? 'wins DESC, xp DESC, created_at ASC' : 'xp DESC, wins DESC, created_at ASC';
   if (scope === 'friends' && userId) {
-    const rows = db.prepare(`
-      SELECT u.* FROM users u
-      WHERE u.id = ? OR EXISTS (
-        SELECT 1 FROM friendships f
-        WHERE f.status = 'accepted'
-          AND ((f.requester_id = ? AND f.addressee_id = u.id) OR (f.addressee_id = ? AND f.requester_id = u.id))
-      )
-      ORDER BY ${orderCol}
-      LIMIT ? OFFSET ?
-    `).all(userId, userId, userId, safeSize, offset);
+    const rows = await db.all(
+      `
+        SELECT u.* FROM users u
+        WHERE u.id = ? OR EXISTS (
+          SELECT 1 FROM friendships f
+          WHERE f.status = 'accepted'
+            AND ((f.requester_id = ? AND f.addressee_id = u.id) OR (f.addressee_id = ? AND f.requester_id = u.id))
+        )
+        ORDER BY ${orderCol}
+        LIMIT ? OFFSET ?
+      `,
+      [userId, userId, userId, safeSize, offset]
+    );
     return {
       entries: rows.map((r, i) => ({ rank: offset + i + 1, ...publicUser(r) })),
       page: safePage,
@@ -241,13 +301,16 @@ export function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all'
     };
   }
 
-  const totalRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users WHERE privacy != 'private'`).get();
-  const rows = db.prepare(`
-    SELECT * FROM users
-    WHERE privacy != 'private'
-    ORDER BY ${orderCol}
-    LIMIT ? OFFSET ?
-  `).all(safeSize, offset);
+  const totalRow = await db.get(`SELECT COUNT(*) AS cnt FROM users WHERE privacy != 'private'`);
+  const rows = await db.all(
+    `
+      SELECT * FROM users
+      WHERE privacy != 'private'
+      ORDER BY ${orderCol}
+      LIMIT ? OFFSET ?
+    `,
+    [safeSize, offset]
+  );
   return {
     entries: rows.map((r, i) => ({ rank: offset + i + 1, ...publicUser(r) })),
     page: safePage,
@@ -256,79 +319,97 @@ export function getLeaderboard({ scope = 'global', metric = 'xp', period = 'all'
 }
 
 // Single-elimination tournament foundation
-export function createTournament(creatorId, name) {
-  const db = getDb();
+export async function createTournament(creatorId, name) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
   const clean = String(name || '').trim().slice(0, 40);
   if (clean.length < 3) return { error: 'Tournament name must be at least 3 characters.' };
   const id = randomUUID();
-  db.prepare(`
-    INSERT INTO tournaments (id, name, creator_id, status, bracket_json, created_at)
-    VALUES (?, ?, ?, 'open', '[]', ?)
-  `).run(id, clean, creatorId, Date.now());
-  db.prepare('INSERT INTO tournament_entries (tournament_id, user_id, seed, eliminated) VALUES (?, ?, 1, 0)')
-    .run(id, creatorId);
+  await db.batch([
+    {
+      sql: `
+        INSERT INTO tournaments (id, name, creator_id, status, bracket_json, created_at)
+        VALUES (?, ?, ?, 'open', '[]', ?)
+      `,
+      args: [id, clean, creatorId, Date.now()],
+    },
+    {
+      sql: 'INSERT INTO tournament_entries (tournament_id, user_id, seed, eliminated) VALUES (?, ?, 1, 0)',
+      args: [id, creatorId],
+    },
+  ], 'write');
   return { ok: true, id, name: clean, status: 'open' };
 }
 
-export function joinTournament(tournamentId, userId) {
-  const db = getDb();
+export async function joinTournament(tournamentId, userId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(tournamentId);
-  if (!t || t.status !== 'open') return { error: 'Tournament is not open for registration.' };
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM tournament_entries WHERE tournament_id = ?').get(tournamentId)?.cnt || 0;
-  if (count >= 16) return { error: 'Tournament is full (max 16 players).' };
-  db.prepare('INSERT OR IGNORE INTO tournament_entries (tournament_id, user_id, seed, eliminated) VALUES (?, ?, ?, 0)')
-    .run(tournamentId, userId, count + 1);
-  return { ok: true };
+  return db.transaction(async tx => {
+    const t = await tx.get('SELECT * FROM tournaments WHERE id = ?', [tournamentId]);
+    if (!t || t.status !== 'open') return { error: 'Tournament is not open for registration.' };
+    const countRow = await tx.get('SELECT COUNT(*) AS cnt FROM tournament_entries WHERE tournament_id = ?', [tournamentId]);
+    const count = countRow?.cnt || 0;
+    if (count >= 16) return { error: 'Tournament is full (max 16 players).' };
+    await tx.run(
+      'INSERT OR IGNORE INTO tournament_entries (tournament_id, user_id, seed, eliminated) VALUES (?, ?, ?, 0)',
+      [tournamentId, userId, count + 1]
+    );
+    return { ok: true };
+  });
 }
 
-export function startTournament(tournamentId, userId) {
-  const db = getDb();
+export async function startTournament(tournamentId, userId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(tournamentId);
-  if (!t || t.creator_id !== userId) return { error: 'Only the creator can start this tournament.' };
-  if (t.status !== 'open') return { error: 'Tournament already started.' };
-  const entries = db.prepare('SELECT user_id FROM tournament_entries WHERE tournament_id = ? ORDER BY seed ASC').all(tournamentId);
-  if (entries.length < 2) return { error: 'Need at least 2 players to start.' };
+  return db.transaction(async tx => {
+    const t = await tx.get('SELECT * FROM tournaments WHERE id = ?', [tournamentId]);
+    if (!t || t.creator_id !== userId) return { error: 'Only the creator can start this tournament.' };
+    if (t.status !== 'open') return { error: 'Tournament already started.' };
+    const entries = await tx.all(
+      'SELECT user_id FROM tournament_entries WHERE tournament_id = ? ORDER BY seed ASC',
+      [tournamentId]
+    );
+    if (entries.length < 2) return { error: 'Need at least 2 players to start.' };
 
-  const bracket = [];
-  for (let i = 0; i < entries.length; i += 2) {
-    const p1 = entries[i].user_id;
-    const p2 = entries[i + 1]?.user_id || null; // bye if odd
-    bracket.push({ matchId: randomUUID(), round: 1, p1, p2, winnerId: p2 ? null : p1 });
-  }
-  db.prepare('UPDATE tournaments SET status = ?, bracket_json = ? WHERE id = ?')
-    .run('active', JSON.stringify(bracket), tournamentId);
-  return { ok: true, status: 'active', bracket };
+    const bracket = [];
+    for (let i = 0; i < entries.length; i += 2) {
+      const p1 = entries[i].user_id;
+      const p2 = entries[i + 1]?.user_id || null; // bye if odd
+      bracket.push({ matchId: randomUUID(), round: 1, p1, p2, winnerId: p2 ? null : p1 });
+    }
+    await tx.run(
+      'UPDATE tournaments SET status = ?, bracket_json = ? WHERE id = ?',
+      ['active', JSON.stringify(bracket), tournamentId]
+    );
+    return { ok: true, status: 'active', bracket };
+  });
 }
 
-export function advanceTournamentMatch(tournamentId, matchId, winnerId, userId) {
-  const db = getDb();
+export async function advanceTournamentMatch(tournamentId, matchId, winnerId, userId) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  db.exec('BEGIN IMMEDIATE;');
-  try {
-    const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(tournamentId);
+  return db.transaction(async tx => {
+    const t = await tx.get('SELECT * FROM tournaments WHERE id = ?', [tournamentId]);
     if (!t || t.creator_id !== userId || t.status !== 'active') {
-      db.exec('ROLLBACK;');
       return { error: 'Cannot advance match.' };
     }
 
     const bracket = JSON.parse(t.bracket_json || '[]');
     const m = bracket.find(x => x.matchId === matchId);
     if (!m || m.winnerId) {
-      db.exec('ROLLBACK;');
       return { error: 'Match not found or already decided.' };
     }
     if (winnerId !== m.p1 && winnerId !== m.p2) {
-      db.exec('ROLLBACK;');
       return { error: 'Winner must be a match participant.' };
     }
 
     m.winnerId = winnerId;
     const loserId = winnerId === m.p1 ? m.p2 : m.p1;
     if (loserId) {
-      db.prepare('UPDATE tournament_entries SET eliminated = 1 WHERE tournament_id = ? AND user_id = ?').run(tournamentId, loserId);
+      await tx.run(
+        'UPDATE tournament_entries SET eliminated = 1 WHERE tournament_id = ? AND user_id = ?',
+        [tournamentId, loserId]
+      );
     }
 
     const curRound = m.round;
@@ -336,9 +417,10 @@ export function advanceTournamentMatch(tournamentId, matchId, winnerId, userId) 
     if (roundMatches.every(x => Boolean(x.winnerId))) {
       const winners = roundMatches.map(x => x.winnerId);
       if (winners.length === 1) {
-        db.prepare('UPDATE tournaments SET status = ?, winner_id = ?, bracket_json = ? WHERE id = ?')
-          .run('finished', winners[0], JSON.stringify(bracket), tournamentId);
-        db.exec('COMMIT;');
+        await tx.run(
+          'UPDATE tournaments SET status = ?, winner_id = ?, bracket_json = ? WHERE id = ?',
+          ['finished', winners[0], JSON.stringify(bracket), tournamentId]
+        );
         return { ok: true, status: 'finished', winnerId: winners[0], bracket };
       }
       for (let i = 0; i < winners.length; i += 2) {
@@ -347,26 +429,25 @@ export function advanceTournamentMatch(tournamentId, matchId, winnerId, userId) 
         bracket.push({ matchId: randomUUID(), round: curRound + 1, p1, p2, winnerId: p2 ? null : p1 });
       }
     }
-    db.prepare('UPDATE tournaments SET bracket_json = ? WHERE id = ?').run(JSON.stringify(bracket), tournamentId);
-    db.exec('COMMIT;');
+    await tx.run('UPDATE tournaments SET bracket_json = ? WHERE id = ?', [JSON.stringify(bracket), tournamentId]);
     return { ok: true, status: 'active', bracket };
-  } catch (err) {
-    try { db.exec('ROLLBACK;'); } catch {}
-    throw err;
-  }
+  });
 }
 
-export function listTournaments() {
-  const db = getDb();
+export async function listTournaments() {
+  const db = getAsyncDb();
   if (!db) return [];
-  return db.prepare(`
-    SELECT t.id, t.name, t.creator_id AS creatorId, t.status, t.winner_id AS winnerId,
-           t.bracket_json AS bracketJson, t.created_at AS createdAt,
-           (SELECT COUNT(*) FROM tournament_entries te WHERE te.tournament_id = t.id) AS entryCount
-    FROM tournaments t
-    ORDER BY t.created_at DESC
-    LIMIT 20
-  `).all().map(r => ({
+  const rows = await db.all(
+    `
+      SELECT t.id, t.name, t.creator_id AS creatorId, t.status, t.winner_id AS winnerId,
+             t.bracket_json AS bracketJson, t.created_at AS createdAt,
+             (SELECT COUNT(*) FROM tournament_entries te WHERE te.tournament_id = t.id) AS entryCount
+      FROM tournaments t
+      ORDER BY t.created_at DESC
+      LIMIT 20
+    `
+  );
+  return rows.map(r => ({
     id: r.id,
     name: r.name,
     creatorId: r.creatorId,

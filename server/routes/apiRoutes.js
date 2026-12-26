@@ -84,12 +84,18 @@ export function createIpLimiter(max, windowMs, { maxKeys = 10000, cleanupInterva
   return middleware;
 }
 
-function requireAuth(req, res, next) {
-  const user = getUserFromRequest(req);
+const asyncHandler = fn => (req, res, next) => {
+  Promise.resolve()
+    .then(() => fn(req, res, next))
+    .catch(next);
+};
+
+const requireAuth = asyncHandler(async (req, res, next) => {
+  const user = await getUserFromRequest(req);
   if (!user) return res.status(401).json({ error: 'Authentication required.' });
   req.user = user;
   next();
-}
+});
 
 export function createApiRouter({
   allowedOrigins = [],
@@ -142,156 +148,156 @@ export function createApiRouter({
   const authLimit = createIpLimiter(20, 60 * 1000);
 
   // ---- Auth ----
-  router.get('/auth/me', (req, res) => {
-    const user = getUserFromRequest(req);
+  router.get('/auth/me', asyncHandler(async (req, res) => {
+    const user = await getUserFromRequest(req);
     if (!user) return res.json({ user: null });
     res.json({
       user: publicUser(user, { includePrivate: true }),
       progression: levelProgress(user.xp || 0),
     });
-  });
+  }));
 
-  router.post('/auth/guest', authLimit, (req, res) => {
+  router.post('/auth/guest', authLimit, asyncHandler(async (req, res) => {
     const { displayName, avatar } = req.body || {};
-    const out = createGuestUser(displayName, avatar);
+    const out = await createGuestUser(displayName, avatar);
     if (out.error) return res.status(400).json(out);
     setSessionCookie(res, out.token);
     res.status(201).json({ user: out.user, progression: levelProgress(out.user.xp || 0) });
-  });
+  }));
 
-  router.post('/auth/register', authLimit, (req, res) => {
+  router.post('/auth/register', authLimit, asyncHandler(async (req, res) => {
     const { username, displayName, password, avatar } = req.body || {};
-    const out = registerUser({ username, displayName, password, avatar });
+    const out = await registerUser({ username, displayName, password, avatar });
     if (out.error) return res.status(400).json(out);
     setSessionCookie(res, out.token);
     res.status(201).json({ user: out.user, progression: levelProgress(out.user.xp || 0) });
-  });
+  }));
 
-  router.post('/auth/upgrade', authLimit, requireAuth, (req, res) => {
+  router.post('/auth/upgrade', authLimit, requireAuth, asyncHandler(async (req, res) => {
     const { username, displayName, password } = req.body || {};
-    const out = upgradeGuestUser(req.user, { username, displayName, password });
+    const out = await upgradeGuestUser(req.user, { username, displayName, password });
     if (out.error) return res.status(400).json(out);
     onAccountRevoked(req.user.id, 'session_rotated');
     if (out.token) setSessionCookie(res, out.token);
     res.json({ user: out.user, progression: levelProgress(out.user.xp || 0) });
-  });
+  }));
 
-  router.post('/auth/login', authLimit, (req, res) => {
+  router.post('/auth/login', authLimit, asyncHandler(async (req, res) => {
     const { username, password } = req.body || {};
-    const out = loginUser({ username, password });
+    const out = await loginUser({ username, password });
     if (out.error) return res.status(401).json(out);
     setSessionCookie(res, out.token);
     res.json({ user: out.user, progression: levelProgress(out.user.xp || 0) });
-  });
+  }));
 
-  router.post('/auth/logout', (req, res) => {
+  router.post('/auth/logout', asyncHandler(async (req, res) => {
     const cookies = parseCookies(req.headers?.cookie || '');
     const rawToken = cookies[SESSION_COOKIE];
     if (rawToken) {
-      revokeSession(rawToken);
+      await revokeSession(rawToken);
       onSessionRevoked(hashToken(rawToken), 'session_revoked');
     }
     clearSessionCookie(res);
     res.json({ ok: true });
-  });
+  }));
 
-  router.delete('/auth/me', requireAuth, (req, res) => {
+  router.delete('/auth/me', requireAuth, asyncHandler(async (req, res) => {
     const userId = req.user.id;
-    const out = deleteAccount(userId);
+    const out = await deleteAccount(userId);
     onAccountRevoked(userId, 'account_deleted');
     clearSessionCookie(res);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
   // ---- Profiles ----
-  router.patch('/profile', requireAuth, (req, res) => {
-    const out = updateProfile(req.user.id, req.body || {});
+  router.patch('/profile', requireAuth, asyncHandler(async (req, res) => {
+    const out = await updateProfile(req.user.id, req.body || {});
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
-  router.get('/profiles/:username', (req, res) => {
-    const viewer = getUserFromRequest(req);
-    const out = getProfileForViewer(viewer?.id || null, req.params.username);
+  router.get('/profiles/:username', asyncHandler(async (req, res) => {
+    const viewer = await getUserFromRequest(req);
+    const out = await getProfileForViewer(viewer?.id || null, req.params.username);
     if (out.error) return res.status(out.error === 'Profile not found.' ? 404 : 403).json(out);
     res.json(out);
-  });
+  }));
 
-  router.get('/users/search', requireAuth, (req, res) => {
-    const results = searchUsers(req.user.id, String(req.query.q || ''));
+  router.get('/users/search', requireAuth, asyncHandler(async (req, res) => {
+    const results = await searchUsers(req.user.id, String(req.query.q || ''));
     res.json({ users: results });
-  });
+  }));
 
   // ---- History, Achievements, Daily ----
-  router.get('/history', requireAuth, (req, res) => {
-    res.json({ matches: getMatchHistory(req.user.id, req.query.limit) });
-  });
+  router.get('/history', requireAuth, asyncHandler(async (req, res) => {
+    res.json({ matches: await getMatchHistory(req.user.id, req.query.limit) });
+  }));
 
-  router.get('/achievements', requireAuth, (req, res) => {
-    res.json({ achievements: getUserAchievements(req.user.id) });
-  });
+  router.get('/achievements', requireAuth, asyncHandler(async (req, res) => {
+    res.json({ achievements: await getUserAchievements(req.user.id) });
+  }));
 
   router.get('/daily', (req, res) => {
     res.json({ daily: getDailyChallenge() });
   });
 
-  router.post('/daily/claim', requireAuth, (req, res) => {
-    const out = claimDailyChallenge(req.user.id);
+  router.post('/daily/claim', requireAuth, asyncHandler(async (req, res) => {
+    const out = await claimDailyChallenge(req.user.id);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
   // ---- Friends & Safety ----
-  router.get('/friends', requireAuth, (req, res) => {
-    res.json(listFriendsAndRequests(req.user.id));
-  });
+  router.get('/friends', requireAuth, asyncHandler(async (req, res) => {
+    res.json(await listFriendsAndRequests(req.user.id));
+  }));
 
-  router.post('/friends/request', requireAuth, (req, res) => {
-    const out = sendFriendRequest(req.user.id, req.body?.username);
+  router.post('/friends/request', requireAuth, asyncHandler(async (req, res) => {
+    const out = await sendFriendRequest(req.user.id, req.body?.username);
     if (out.error) return res.status(400).json(out);
     res.status(201).json(out);
-  });
+  }));
 
-  router.post('/friends/respond', requireAuth, (req, res) => {
+  router.post('/friends/respond', requireAuth, asyncHandler(async (req, res) => {
     const { requesterId, action } = req.body || {};
     if (!['accept', 'reject'].includes(action)) return res.status(400).json({ error: 'Invalid action.' });
-    const out = respondFriendRequest(req.user.id, requesterId, action);
+    const out = await respondFriendRequest(req.user.id, requesterId, action);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
-  router.delete('/friends/request/:addresseeId', requireAuth, (req, res) => {
-    res.json(cancelFriendRequest(req.user.id, req.params.addresseeId));
-  });
+  router.delete('/friends/request/:addresseeId', requireAuth, asyncHandler(async (req, res) => {
+    res.json(await cancelFriendRequest(req.user.id, req.params.addresseeId));
+  }));
 
-  router.delete('/friends/:friendId', requireAuth, (req, res) => {
-    res.json(removeFriend(req.user.id, req.params.friendId));
-  });
+  router.delete('/friends/:friendId', requireAuth, asyncHandler(async (req, res) => {
+    res.json(await removeFriend(req.user.id, req.params.friendId));
+  }));
 
-  router.post('/blocks', requireAuth, (req, res) => {
-    const out = blockUser(req.user.id, req.body?.userId);
+  router.post('/blocks', requireAuth, asyncHandler(async (req, res) => {
+    const out = await blockUser(req.user.id, req.body?.userId);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
-  router.delete('/blocks/:userId', requireAuth, (req, res) => {
-    res.json(unblockUser(req.user.id, req.params.userId));
-  });
+  router.delete('/blocks/:userId', requireAuth, asyncHandler(async (req, res) => {
+    res.json(await unblockUser(req.user.id, req.params.userId));
+  }));
 
-  router.post('/reports', requireAuth, (req, res) => {
-    const out = reportUser(req.user.id, req.body?.userId, req.body?.reason, req.body?.details);
+  router.post('/reports', requireAuth, asyncHandler(async (req, res) => {
+    const out = await reportUser(req.user.id, req.body?.userId, req.body?.reason, req.body?.details);
     if (out.error) return res.status(400).json(out);
     res.status(201).json(out);
-  });
+  }));
 
   // ---- Leaderboards ----
-  router.get('/leaderboards', (req, res) => {
-    const viewer = getUserFromRequest(req);
+  router.get('/leaderboards', asyncHandler(async (req, res) => {
+    const viewer = await getUserFromRequest(req);
     const scope = req.query.scope === 'friends' ? 'friends' : 'global';
     const metric = req.query.metric === 'wins' ? 'wins' : 'xp';
     const period = ['weekly', 'monthly', 'all'].includes(req.query.period) ? req.query.period : 'all';
-    const data = getLeaderboard({
+    const data = await getLeaderboard({
       scope,
       metric,
       period,
@@ -300,37 +306,37 @@ export function createApiRouter({
       pageSize: req.query.pageSize,
     });
     res.json(data);
-  });
+  }));
 
   // ---- Tournaments (Foundation) ----
-  router.get('/tournaments', (req, res) => {
-    res.json({ tournaments: listTournaments() });
-  });
+  router.get('/tournaments', asyncHandler(async (req, res) => {
+    res.json({ tournaments: await listTournaments() });
+  }));
 
-  router.post('/tournaments', requireAuth, (req, res) => {
-    const out = createTournament(req.user.id, req.body?.name);
+  router.post('/tournaments', requireAuth, asyncHandler(async (req, res) => {
+    const out = await createTournament(req.user.id, req.body?.name);
     if (out.error) return res.status(400).json(out);
     res.status(201).json(out);
-  });
+  }));
 
-  router.post('/tournaments/:id/join', requireAuth, (req, res) => {
-    const out = joinTournament(req.params.id, req.user.id);
+  router.post('/tournaments/:id/join', requireAuth, asyncHandler(async (req, res) => {
+    const out = await joinTournament(req.params.id, req.user.id);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
-  router.post('/tournaments/:id/start', requireAuth, (req, res) => {
-    const out = startTournament(req.params.id, req.user.id);
+  router.post('/tournaments/:id/start', requireAuth, asyncHandler(async (req, res) => {
+    const out = await startTournament(req.params.id, req.user.id);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
-  router.post('/tournaments/:id/advance', requireAuth, (req, res) => {
+  router.post('/tournaments/:id/advance', requireAuth, asyncHandler(async (req, res) => {
     const { matchId, winnerId } = req.body || {};
-    const out = advanceTournamentMatch(req.params.id, matchId, winnerId, req.user.id);
+    const out = await advanceTournamentMatch(req.params.id, matchId, winnerId, req.user.id);
     if (out.error) return res.status(400).json(out);
     res.json(out);
-  });
+  }));
 
   return router;
 }

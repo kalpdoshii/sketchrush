@@ -6,7 +6,7 @@ import http from 'http';
 import crypto from 'crypto';
 import express from 'express';
 
-import { initDatabase, closeDatabase, getDb } from './db.js';
+import { initAsyncDatabase, closeAsyncDatabase, getAsyncDb } from './db.js';
 import {
   createGuestUser,
   registerUser,
@@ -54,8 +54,8 @@ import { createApiRouter } from './routes/apiRoutes.js';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchrush-p5-'));
 const dbFile = path.join(tmpDir, 'test.db');
 
-function cleanupTmpDb() {
-  try { closeDatabase(); } catch {}
+async function cleanupTmpDb() {
+  try { await closeAsyncDatabase(); } catch {}
   for (const suffix of ['', '-wal', '-shm']) {
     const f = dbFile + suffix;
     if (fs.existsSync(f)) {
@@ -98,7 +98,7 @@ async function test(name, fn) {
 
 async function run() {
   console.log('Running SketchRush 2.0 Phase 5 tests...');
-  initDatabase(dbFile);
+  await initAsyncDatabase({ customPath: dbFile });
 
   // 1. Level formula & XP progression
   await test('XP and level formula are consistent', () => {
@@ -120,8 +120,8 @@ async function run() {
 
   // 2. Guest creation, match history, achievements, upgrade preserving progression
   let guestId;
-  await test('Guest account records match, unlocks achievements once, upgrades preserving XP/history', () => {
-    const g = createGuestUser('SketchGuest', '🎨');
+  await test('Guest account records match, unlocks achievements once, upgrades preserving XP/history', async () => {
+    const g = await createGuestUser('SketchGuest', '🎨');
     assert.ok(!g.error, g.error);
     assert.ok(g.user.isGuest);
     assert.strictEqual(g.user.password_hash, undefined);
@@ -129,7 +129,7 @@ async function run() {
     guestId = g.user.id;
 
     // Record a winning match
-    const matchOut = recordMatchResult({
+    const matchOut = await recordMatchResult({
       roomCode: 'P5RM',
       mode: 'classic',
       durationMs: 45000,
@@ -139,25 +139,25 @@ async function run() {
       ],
     });
     assert.ok(matchOut && matchOut.results.length === 1);
-    const xpBefore = getDb().prepare('SELECT xp, wins, matches_played FROM users WHERE id = ?').get(guestId);
+    const xpBefore = await getAsyncDb().get('SELECT xp, wins, matches_played FROM users WHERE id = ?', [guestId]);
     assert.ok(xpBefore.xp > 0);
     assert.strictEqual(xpBefore.wins, 1);
     assert.strictEqual(xpBefore.matches_played, 1);
 
     // Duplicate achievement unlock returns null and does not double-award XP
-    assert.strictEqual(unlockAchievement(guestId, 'first_match'), null);
-    const ach = getUserAchievements(guestId);
+    assert.strictEqual(await unlockAchievement(guestId, 'first_match'), null);
+    const ach = await getUserAchievements(guestId);
     assert.ok(ach.some(a => a.id === 'first_match' && a.unlocked));
     assert.ok(ach.some(a => a.id === 'first_win' && a.unlocked));
 
     // History persisted
-    const hist = getMatchHistory(guestId);
+    const hist = await getMatchHistory(guestId);
     assert.strictEqual(hist.length, 1);
     assert.strictEqual(hist[0].roomCode, 'P5RM');
 
     // Upgrade guest -> registered account (upgradeGuestUser expects raw DB row from getUserFromToken)
-    const rawGuest = getUserFromToken(g.token);
-    const upgraded = upgradeGuestUser(rawGuest, {
+    const rawGuest = await getUserFromToken(g.token);
+    const upgraded = await upgradeGuestUser(rawGuest, {
       username: 'upgradedhero',
       displayName: 'Upgraded Hero',
       password: 'StrongPassword123!',
@@ -167,111 +167,113 @@ async function run() {
     assert.strictEqual(upgraded.user.username, 'upgradedhero');
     assert.strictEqual(upgraded.user.xp, xpBefore.xp);
     assert.strictEqual(upgraded.user.wins, 1);
-    assert.strictEqual(getMatchHistory(guestId).length, 1);
+    assert.strictEqual((await getMatchHistory(guestId)).length, 1);
   });
 
   // 3. Registration, duplicate prevention, login, invalid password, session revocation & expiry
   let alice, bob, carol;
-  await test('Registration, duplicate rejection, login, and session revocation/expiry', () => {
-    const a = registerUser({ username: 'alice_p5', displayName: 'Alice', password: 'Password123!' });
+  await test('Registration, duplicate rejection, login, and session revocation/expiry', async () => {
+    const a = await registerUser({ username: 'alice_p5', displayName: 'Alice', password: 'Password123!' });
     assert.ok(!a.error, a.error);
     alice = a.user;
 
-    const dup = registerUser({ username: 'alice_p5', displayName: 'Alice2', password: 'Password123!' });
+    const dup = await registerUser({ username: 'alice_p5', displayName: 'Alice2', password: 'Password123!' });
     assert.ok(dup.error, 'Duplicate username must be rejected');
 
-    const badLogin = loginUser({ username: 'alice_p5', password: 'WrongPassword!' });
+    const badLogin = await loginUser({ username: 'alice_p5', password: 'WrongPassword!' });
     assert.ok(badLogin.error, 'Wrong password must be rejected');
 
-    const goodLogin = loginUser({ username: 'alice_p5', password: 'Password123!' });
+    const goodLogin = await loginUser({ username: 'alice_p5', password: 'Password123!' });
     assert.ok(!goodLogin.error, goodLogin.error);
     assert.ok(goodLogin.token);
-    assert.strictEqual(getUserFromToken(goodLogin.token).id, alice.id);
+    assert.strictEqual((await getUserFromToken(goodLogin.token)).id, alice.id);
 
     // Revoke session
-    revokeSession(goodLogin.token);
-    assert.strictEqual(getUserFromToken(goodLogin.token), null);
+    await revokeSession(goodLogin.token);
+    assert.strictEqual(await getUserFromToken(goodLogin.token), null);
 
     // Expired session rejected
     const expiredRaw = crypto.randomBytes(32).toString('base64url');
     const expiredHash = crypto.createHash('sha256').update(expiredRaw).digest('hex');
-    getDb().prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-      .run(expiredHash, alice.id, Date.now() - 10000, Date.now() - 1000);
-    assert.strictEqual(getUserFromToken(expiredRaw), null);
+    await getAsyncDb().run(
+      'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+      [expiredHash, alice.id, Date.now() - 10000, Date.now() - 1000]
+    );
+    assert.strictEqual(await getUserFromToken(expiredRaw), null);
 
-    const b = registerUser({ username: 'bob_p5', displayName: 'Bob', password: 'Password123!' });
+    const b = await registerUser({ username: 'bob_p5', displayName: 'Bob', password: 'Password123!' });
     assert.ok(!b.error, b.error);
     bob = b.user;
 
-    const c = registerUser({ username: 'carol_p5', displayName: 'Carol', password: 'Password123!' });
+    const c = await registerUser({ username: 'carol_p5', displayName: 'Carol', password: 'Password123!' });
     assert.ok(!c.error, c.error);
     carol = c.user;
   });
 
   // 4. Profile editing & privacy controls
-  await test('Profile editing and privacy controls (public / friends / private)', () => {
-    const upd = updateProfile(alice.id, { bio: 'Hello SketchRush!', privacy: 'private' });
+  await test('Profile editing and privacy controls (public / friends / private)', async () => {
+    const upd = await updateProfile(alice.id, { bio: 'Hello SketchRush!', privacy: 'private' });
     assert.ok(!upd.error, upd.error);
     assert.strictEqual(upd.user.bio, 'Hello SketchRush!');
     assert.strictEqual(upd.user.privacy, 'private');
 
     // Non-owner cannot view private profile
-    assert.ok(getProfileForViewer(bob.id, 'alice_p5').error);
+    assert.ok((await getProfileForViewer(bob.id, 'alice_p5')).error);
     // Owner can view own private profile
-    assert.strictEqual(getProfileForViewer(alice.id, 'alice_p5').user.username, 'alice_p5');
+    assert.strictEqual((await getProfileForViewer(alice.id, 'alice_p5')).user.username, 'alice_p5');
     // Private profile excluded from search
-    assert.ok(!searchUsers(bob.id, 'alice_p5').some(u => u.id === alice.id));
+    assert.ok(!(await searchUsers(bob.id, 'alice_p5')).some(u => u.id === alice.id));
 
     // Friends-only privacy
-    updateProfile(alice.id, { privacy: 'friends' });
-    assert.ok(getProfileForViewer(bob.id, 'alice_p5').error);
+    await updateProfile(alice.id, { privacy: 'friends' });
+    assert.ok((await getProfileForViewer(bob.id, 'alice_p5')).error);
   });
 
   // 5. Friends lifecycle, blocking, and reporting
-  await test('Friend request lifecycle, friends-only access, blocking, and reporting', () => {
+  await test('Friend request lifecycle, friends-only access, blocking, and reporting', async () => {
     // Send & duplicate reject
-    assert.ok(sendFriendRequest(bob.id, 'alice_p5').ok);
-    assert.ok(sendFriendRequest(bob.id, 'alice_p5').error, 'Duplicate request must fail');
+    assert.ok((await sendFriendRequest(bob.id, 'alice_p5')).ok);
+    assert.ok((await sendFriendRequest(bob.id, 'alice_p5')).error, 'Duplicate request must fail');
 
     // Cancel & re-send
-    assert.ok(cancelFriendRequest(bob.id, alice.id).ok);
-    assert.ok(sendFriendRequest(bob.id, 'alice_p5').ok);
+    assert.ok((await cancelFriendRequest(bob.id, alice.id)).ok);
+    assert.ok((await sendFriendRequest(bob.id, 'alice_p5')).ok);
 
     // Reject & re-send
-    assert.ok(respondFriendRequest(alice.id, bob.id, 'reject').ok);
-    assert.ok(sendFriendRequest(bob.id, 'alice_p5').ok);
+    assert.ok((await respondFriendRequest(alice.id, bob.id, 'reject')).ok);
+    assert.ok((await sendFriendRequest(bob.id, 'alice_p5')).ok);
 
     // Accept
-    assert.ok(respondFriendRequest(alice.id, bob.id, 'accept').ok);
-    const listA = listFriendsAndRequests(alice.id);
+    assert.ok((await respondFriendRequest(alice.id, bob.id, 'accept')).ok);
+    const listA = await listFriendsAndRequests(alice.id);
     assert.strictEqual(listA.friends.length, 1);
     assert.strictEqual(listA.friends[0].id, bob.id);
 
     // Now Bob can view Alice's friends-only profile
-    assert.strictEqual(getProfileForViewer(bob.id, 'alice_p5').user.id, alice.id);
+    assert.strictEqual((await getProfileForViewer(bob.id, 'alice_p5')).user.id, alice.id);
 
     // Remove friend
-    assert.ok(removeFriend(alice.id, bob.id).ok);
-    assert.strictEqual(listFriendsAndRequests(alice.id).friends.length, 0);
+    assert.ok((await removeFriend(alice.id, bob.id)).ok);
+    assert.strictEqual((await listFriendsAndRequests(alice.id)).friends.length, 0);
 
     // Block hides profile and prevents requests
-    assert.ok(blockUser(alice.id, carol.id).ok);
-    assert.ok(sendFriendRequest(carol.id, 'alice_p5').error);
-    assert.ok(getProfileForViewer(carol.id, 'alice_p5').error);
-    assert.ok(unblockUser(alice.id, carol.id).ok);
+    assert.ok((await blockUser(alice.id, carol.id)).ok);
+    assert.ok((await sendFriendRequest(carol.id, 'alice_p5')).error);
+    assert.ok((await getProfileForViewer(carol.id, 'alice_p5')).error);
+    assert.ok((await unblockUser(alice.id, carol.id)).ok);
 
     // Report user
-    const rep = reportUser(alice.id, carol.id, 'spam', 'Test report');
+    const rep = await reportUser(alice.id, carol.id, 'spam', 'Test report');
     assert.ok(rep.ok);
   });
 
   // 6. Leaderboards (global, friends, weekly, monthly, all-time, xp & wins)
-  await test('Leaderboards rank correctly across scopes, periods, and metrics', () => {
-    updateProfile(alice.id, { privacy: 'public' });
-    sendFriendRequest(alice.id, 'bob_p5');
-    respondFriendRequest(bob.id, alice.id, 'accept');
+  await test('Leaderboards rank correctly across scopes, periods, and metrics', async () => {
+    await updateProfile(alice.id, { privacy: 'public' });
+    await sendFriendRequest(alice.id, 'bob_p5');
+    await respondFriendRequest(bob.id, alice.id, 'accept');
 
-    recordMatchResult({
+    await recordMatchResult({
       roomCode: 'LB01',
       mode: 'classic',
       durationMs: 30000,
@@ -281,69 +283,69 @@ async function run() {
       ],
     });
 
-    const globalXp = getLeaderboard({ scope: 'global', metric: 'xp', period: 'all' });
+    const globalXp = await getLeaderboard({ scope: 'global', metric: 'xp', period: 'all' });
     assert.ok(globalXp.entries.length >= 3);
     assert.ok(globalXp.entries[0].xp >= globalXp.entries[1].xp);
 
-    const globalWins = getLeaderboard({ scope: 'global', metric: 'wins', period: 'weekly' });
+    const globalWins = await getLeaderboard({ scope: 'global', metric: 'wins', period: 'weekly' });
     assert.ok(globalWins.entries.length >= 1);
 
-    const friendsLb = getLeaderboard({ scope: 'friends', metric: 'xp', period: 'monthly', userId: alice.id });
+    const friendsLb = await getLeaderboard({ scope: 'friends', metric: 'xp', period: 'monthly', userId: alice.id });
     assert.ok(friendsLb.entries.every(e => e.id === alice.id || e.id === bob.id));
   });
 
   // 7. Daily challenge claim once per UTC date + streak
-  await test('Daily challenge awards once per UTC date and prevents duplicate claim', () => {
-    const first = claimDailyChallenge(alice.id);
+  await test('Daily challenge awards once per UTC date and prevents duplicate claim', async () => {
+    const first = await claimDailyChallenge(alice.id);
     assert.ok(!first.error, first.error);
     assert.strictEqual(first.dailyStreak, 1);
     assert.strictEqual(first.xpEarned, 75);
 
-    const dup = claimDailyChallenge(alice.id);
+    const dup = await claimDailyChallenge(alice.id);
     assert.ok(dup.error, 'Second daily claim on same UTC date must be rejected');
   });
 
   // 8. Single-elimination tournament foundation
-  await test('Single-elimination tournament lifecycle and authorization checks', () => {
-    const t = createTournament(alice.id, 'Phase 5 Cup');
+  await test('Single-elimination tournament lifecycle and authorization checks', async () => {
+    const t = await createTournament(alice.id, 'Phase 5 Cup');
     assert.ok(!t.error, t.error);
     const tid = t.id;
 
-    assert.ok(!joinTournament(tid, alice.id).error);
-    assert.ok(!joinTournament(tid, bob.id).error);
-    assert.ok(!joinTournament(tid, carol.id).error);
+    assert.ok(!(await joinTournament(tid, alice.id)).error);
+    assert.ok(!(await joinTournament(tid, bob.id)).error);
+    assert.ok(!(await joinTournament(tid, carol.id)).error);
 
     // Non-creator cannot start
-    assert.ok(startTournament(tid, bob.id).error, 'Only creator can start tournament');
+    assert.ok((await startTournament(tid, bob.id)).error, 'Only creator can start tournament');
 
     // Creator starts (3 players => 1 match + 1 bye)
-    const started = startTournament(tid, alice.id);
+    const started = await startTournament(tid, alice.id);
     assert.ok(!started.error, started.error);
     assert.strictEqual(started.bracket.length, 2);
     const r1Match = started.bracket.find(m => m.round === 1 && !m.winnerId);
     assert.ok(r1Match, 'Expected an undecided round 1 match');
 
     // Non-creator cannot advance
-    assert.ok(advanceTournamentMatch(tid, r1Match.matchId, r1Match.p1, bob.id).error);
+    assert.ok((await advanceTournamentMatch(tid, r1Match.matchId, r1Match.p1, bob.id)).error);
 
     // Advance round 1 -> creates final
-    const adv1 = advanceTournamentMatch(tid, r1Match.matchId, r1Match.p1, alice.id);
+    const adv1 = await advanceTournamentMatch(tid, r1Match.matchId, r1Match.p1, alice.id);
     assert.ok(!adv1.error, adv1.error);
     assert.strictEqual(adv1.status, 'active');
     const finalMatch = adv1.bracket.find(m => m.round === 2 && !m.winnerId);
     assert.ok(finalMatch, 'Expected final match in round 2');
 
     // Advance final -> tournament finished
-    const adv2 = advanceTournamentMatch(tid, finalMatch.matchId, finalMatch.p1, alice.id);
+    const adv2 = await advanceTournamentMatch(tid, finalMatch.matchId, finalMatch.p1, alice.id);
     assert.ok(!adv2.error, adv2.error);
     assert.strictEqual(adv2.status, 'finished');
     assert.strictEqual(adv2.winnerId, finalMatch.p1);
 
-    const list = listTournaments();
+    const list = await listTournaments();
     assert.ok(list.some(x => x.id === tid && x.status === 'finished'));
 
     // Completed tournament cannot be advanced again
-    assert.ok(advanceTournamentMatch(tid, finalMatch.matchId, finalMatch.p1, alice.id).error);
+    assert.ok((await advanceTournamentMatch(tid, finalMatch.matchId, finalMatch.p1, alice.id)).error);
   });
 
   // 8a. Socket.IO sessionRegistry revocation (logout, multi-socket delete, unrelated guest untouched)
@@ -455,10 +457,10 @@ async function run() {
   });
 
   // 8b. Match idempotency & duplicate XP prevention
-  await test('recordMatchResult is idempotent for the same matchId', () => {
-    const before = getDb().prepare('SELECT xp, wins, matches_played FROM users WHERE id = ?').get(alice.id);
+  await test('recordMatchResult is idempotent for the same matchId', async () => {
+    const before = await getAsyncDb().get('SELECT xp, wins, matches_played FROM users WHERE id = ?', [alice.id]);
     const fixedMatchId = 'idem-match-' + crypto.randomUUID();
-    const first = recordMatchResult({
+    const first = await recordMatchResult({
       matchId: fixedMatchId,
       roomCode: 'IDEM',
       mode: 'classic',
@@ -466,13 +468,13 @@ async function run() {
       participants: [{ userId: alice.id, displayName: 'Alice', score: 600, correctGuesses: 2 }],
     });
     assert.ok(first && !first.duplicate);
-    const mid = getDb().prepare('SELECT xp, wins, matches_played FROM users WHERE id = ?').get(alice.id);
+    const mid = await getAsyncDb().get('SELECT xp, wins, matches_played FROM users WHERE id = ?', [alice.id]);
     assert.ok(mid.xp > before.xp);
     assert.strictEqual(mid.wins, before.wins + 1);
     assert.strictEqual(mid.matches_played, before.matches_played + 1);
 
     // Repeat with same matchId -> must not double-award XP/stats
-    const second = recordMatchResult({
+    const second = await recordMatchResult({
       matchId: fixedMatchId,
       roomCode: 'IDEM',
       mode: 'classic',
@@ -480,58 +482,58 @@ async function run() {
       participants: [{ userId: alice.id, displayName: 'Alice', score: 600, correctGuesses: 2 }],
     });
     assert.strictEqual(second.duplicate, true);
-    const after = getDb().prepare('SELECT xp, wins, matches_played FROM users WHERE id = ?').get(alice.id);
+    const after = await getAsyncDb().get('SELECT xp, wins, matches_played FROM users WHERE id = ?', [alice.id]);
     assert.strictEqual(after.xp, mid.xp);
     assert.strictEqual(after.wins, mid.wins);
     assert.strictEqual(after.matches_played, mid.matches_played);
   });
 
   // 8c. Malformed hash, oversized password, guest upgrade session rotation, daily streak reset
-  await test('Malformed hash, oversized password, upgrade session rotation, and daily streak reset', () => {
+  await test('Malformed hash, oversized password, upgrade session rotation, and daily streak reset', async () => {
     assert.strictEqual(verifyPassword('pw', 'invalid-hash'), false);
     assert.strictEqual(verifyPassword('pw', 'scrypt$salt$deadbeef'), false);
-    assert.ok(loginUser({ username: 'alice_p5', password: 'a'.repeat(129) }).error);
+    assert.ok((await loginUser({ username: 'alice_p5', password: 'a'.repeat(129) })).error);
 
     // SQLite pragmas
-    const fk = getDb().prepare('PRAGMA foreign_keys').get();
-    const bt = getDb().prepare('PRAGMA busy_timeout').get();
+    const fk = await getAsyncDb().get('PRAGMA foreign_keys');
+    const bt = await getAsyncDb().get('PRAGMA busy_timeout');
     assert.strictEqual(fk.foreign_keys, 1);
     assert.ok(bt.timeout >= 5000);
 
     // Upgrade rotates session & rejects old guest token
-    const g2 = createGuestUser('RotateGuest', 1);
-    const rawG2 = getUserFromToken(g2.token);
-    const failedUpg = upgradeGuestUser(rawG2, { username: 'alice_p5', password: 'Password123!' });
+    const g2 = await createGuestUser('RotateGuest', 1);
+    const rawG2 = await getUserFromToken(g2.token);
+    const failedUpg = await upgradeGuestUser(rawG2, { username: 'alice_p5', password: 'Password123!' });
     assert.ok(failedUpg.error, 'Upgrade with taken username must fail');
-    assert.strictEqual(getUserFromToken(g2.token).is_guest, 1, 'Failed upgrade must not alter guest');
+    assert.strictEqual((await getUserFromToken(g2.token)).is_guest, 1, 'Failed upgrade must not alter guest');
 
-    const okUpg = upgradeGuestUser(rawG2, { username: 'rotated_user', password: 'Password123!' });
+    const okUpg = await upgradeGuestUser(rawG2, { username: 'rotated_user', password: 'Password123!' });
     assert.ok(!okUpg.error, okUpg.error);
     assert.ok(okUpg.token && okUpg.token !== g2.token, 'Upgrade must rotate session token');
-    assert.strictEqual(getUserFromToken(g2.token), null, 'Old guest token must be invalidated after upgrade');
-    assert.strictEqual(getUserFromToken(okUpg.token).username, 'rotated_user');
+    assert.strictEqual(await getUserFromToken(g2.token), null, 'Old guest token must be invalidated after upgrade');
+    assert.strictEqual((await getUserFromToken(okUpg.token)).username, 'rotated_user');
 
     // Cannot upgrade an already-registered account
-    assert.ok(upgradeGuestUser(getUserFromToken(okUpg.token), { username: 'another_name', password: 'Password123!' }).error);
+    assert.ok((await upgradeGuestUser(await getUserFromToken(okUpg.token), { username: 'another_name', password: 'Password123!' })).error);
 
     // Consecutive-day streak increment & missed-day reset
     const d1 = new Date('2026-01-10T12:00:00Z');
     const d2 = new Date('2026-01-11T12:00:00Z');
     const d4 = new Date('2026-01-13T12:00:00Z');
-    const c1 = claimDailyChallenge(carol.id, d1);
+    const c1 = await claimDailyChallenge(carol.id, d1);
     assert.strictEqual(c1.dailyStreak, 1);
-    const c2 = claimDailyChallenge(carol.id, d2);
+    const c2 = await claimDailyChallenge(carol.id, d2);
     assert.strictEqual(c2.dailyStreak, 2);
-    const c4 = claimDailyChallenge(carol.id, d4);
+    const c4 = await claimDailyChallenge(carol.id, d4);
     assert.strictEqual(c4.dailyStreak, 1, 'Missed day must reset streak to 1');
   });
 
   // 9. Database restart persistence
-  await test('Database persists data across close and reopen', () => {
-    const before = getDb().prepare('SELECT xp, wins FROM users WHERE id = ?').get(bob.id);
-    closeDatabase();
-    initDatabase(dbFile);
-    const after = getDb().prepare('SELECT xp, wins FROM users WHERE id = ?').get(bob.id);
+  await test('Database persists data across close and reopen', async () => {
+    const before = await getAsyncDb().get('SELECT xp, wins FROM users WHERE id = ?', [bob.id]);
+    await closeAsyncDatabase();
+    await initAsyncDatabase({ customPath: dbFile });
+    const after = await getAsyncDb().get('SELECT xp, wins FROM users WHERE id = ?', [bob.id]);
     assert.strictEqual(after.xp, before.xp);
     assert.strictEqual(after.wins, before.wins);
   });
@@ -634,6 +636,4 @@ run()
     console.error('\nPHASE 5 TEST FAILED:', err);
     process.exitCode = 1;
   })
-  .finally(() => {
-    cleanupTmpDb();
-  });
+  .finally(() => cleanupTmpDb());

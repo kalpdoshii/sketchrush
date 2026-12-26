@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { getDb } from './db.js';
+import { getAsyncDb } from './db.js';
 import { getDailyChallenge } from './modes.js';
 
 export const XP_RULES = {
@@ -38,37 +38,48 @@ export function levelProgress(xp) {
   };
 }
 
-export function unlockAchievement(userId, achievementId) {
-  const db = getDb();
+export async function unlockAchievement(userId, achievementId) {
+  const db = getAsyncDb();
   if (!db || !userId || !achievementId) return null;
-  const ach = db.prepare('SELECT * FROM achievements WHERE id = ?').get(achievementId);
-  if (!ach) return null;
-  const exists = db.prepare('SELECT 1 FROM user_achievements WHERE user_id = ? AND achievement_id = ?').get(userId, achievementId);
-  if (exists) return null;
+  return db.transaction(async tx => {
+    const ach = await tx.get('SELECT * FROM achievements WHERE id = ?', [achievementId]);
+    if (!ach) return null;
+    const exists = await tx.get(
+      'SELECT 1 FROM user_achievements WHERE user_id = ? AND achievement_id = ?',
+      [userId, achievementId]
+    );
+    if (exists) return null;
 
-  db.prepare('INSERT INTO user_achievements (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)')
-    .run(userId, achievementId, Date.now());
-  const user = db.prepare('SELECT xp FROM users WHERE id = ?').get(userId);
-  if (user) {
-    const newXp = (user.xp || 0) + ach.xp_reward;
-    db.prepare('UPDATE users SET xp = ?, level = ? WHERE id = ?').run(newXp, levelFromXp(newXp), userId);
-  }
-  return ach;
+    await tx.run(
+      'INSERT INTO user_achievements (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)',
+      [userId, achievementId, Date.now()]
+    );
+    const user = await tx.get('SELECT xp FROM users WHERE id = ?', [userId]);
+    if (user) {
+      const newXp = (user.xp || 0) + ach.xp_reward;
+      await tx.run('UPDATE users SET xp = ?, level = ? WHERE id = ?', [newXp, levelFromXp(newXp), userId]);
+    }
+    return ach;
+  });
 }
 
-export function getUserAchievements(userId) {
-  const db = getDb();
+export async function getUserAchievements(userId) {
+  const db = getAsyncDb();
   if (!db) return [];
-  return db.prepare(`
-    SELECT a.id, a.title, a.description, a.xp_reward AS xpReward, a.icon, ua.unlocked_at AS unlockedAt
-    FROM achievements a
-    LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = ?
-    ORDER BY ua.unlocked_at DESC NULLS LAST, a.xp_reward ASC
-  `).all(userId).map(r => ({ ...r, unlocked: Boolean(r.unlockedAt) }));
+  const rows = await db.all(
+    `
+      SELECT a.id, a.title, a.description, a.xp_reward AS xpReward, a.icon, ua.unlocked_at AS unlockedAt
+      FROM achievements a
+      LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = ?
+      ORDER BY ua.unlocked_at DESC NULLS LAST, a.xp_reward ASC
+    `,
+    [userId]
+  );
+  return rows.map(r => ({ ...r, unlocked: Boolean(r.unlockedAt) }));
 }
 
-export function recordMatchResult({ matchId: providedMatchId = null, roomCode, mode = 'classic', durationMs = 0, participants = [] }) {
-  const db = getDb();
+export async function recordMatchResult({ matchId: providedMatchId = null, roomCode, mode = 'classic', durationMs = 0, participants = [] }) {
+  const db = getAsyncDb();
   if (!db || !participants.length) return null;
 
   const matchId = providedMatchId ? String(providedMatchId) : randomUUID();
@@ -76,16 +87,17 @@ export function recordMatchResult({ matchId: providedMatchId = null, roomCode, m
   const sorted = [...participants].sort((a, b) => (b.score || 0) - (a.score || 0));
   const winner = sorted[0]?.userId && (sorted[0].score || 0) > 0 ? sorted[0].userId : null;
 
-  db.exec('BEGIN;');
-  try {
-    const insertMatch = db.prepare(`
-      INSERT OR IGNORE INTO matches (id, room_code, mode, duration_ms, winner_user_id, player_count, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(matchId, String(roomCode || ''), String(mode), Math.max(0, Math.round(durationMs)), winner, sorted.length, now);
+  const coreOutcome = await db.transaction(async tx => {
+    const insertMatch = await tx.run(
+      `
+        INSERT OR IGNORE INTO matches (id, room_code, mode, duration_ms, winner_user_id, player_count, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `,
+      [matchId, String(roomCode || ''), String(mode), Math.max(0, Math.round(durationMs)), winner, sorted.length, now]
+    );
 
     // Idempotent: if this matchId was already recorded, do not double-award XP/stats
     if (!insertMatch || insertMatch.changes === 0) {
-      db.exec('COMMIT;');
       return { matchId, duplicate: true, results: [] };
     }
 
@@ -93,7 +105,7 @@ export function recordMatchResult({ matchId: providedMatchId = null, roomCode, m
     for (let i = 0; i < sorted.length; i++) {
       const p = sorted[i];
       if (!p.userId) continue;
-      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(p.userId);
+      const user = await tx.get('SELECT * FROM users WHERE id = ?', [p.userId]);
       if (!user) continue;
 
       const placement = i + 1;
@@ -102,24 +114,30 @@ export function recordMatchResult({ matchId: providedMatchId = null, roomCode, m
       const guessXp = Math.min(XP_RULES.MAX_GUESS_XP_PER_MATCH, guesses * XP_RULES.CORRECT_GUESS);
       const xpEarned = XP_RULES.MATCH_COMPLETE + (won ? XP_RULES.MATCH_WIN : 0) + guessXp;
 
-      db.prepare(`
-        INSERT INTO match_players (match_id, user_id, display_name, score, placement, correct_guesses, xp_earned)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(match_id, user_id) DO NOTHING
-      `).run(matchId, user.id, p.displayName || user.display_name, Math.round(p.score || 0), placement, guesses, xpEarned);
+      await tx.run(
+        `
+          INSERT INTO match_players (match_id, user_id, display_name, score, placement, correct_guesses, xp_earned)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(match_id, user_id) DO NOTHING
+        `,
+        [matchId, user.id, p.displayName || user.display_name, Math.round(p.score || 0), placement, guesses, xpEarned]
+      );
 
       const newXp = (user.xp || 0) + xpEarned;
       const newLevel = levelFromXp(newXp);
-      db.prepare(`
-        UPDATE users
-        SET xp = ?, level = ?,
-            matches_played = matches_played + 1,
-            wins = wins + ?,
-            losses = losses + ?,
-            correct_guesses = correct_guesses + ?,
-            favourite_mode = ?
-        WHERE id = ?
-      `).run(newXp, newLevel, won ? 1 : 0, won ? 0 : 1, guesses, mode || user.favourite_mode, user.id);
+      await tx.run(
+        `
+          UPDATE users
+          SET xp = ?, level = ?,
+              matches_played = matches_played + 1,
+              wins = wins + ?,
+              losses = losses + ?,
+              correct_guesses = correct_guesses + ?,
+              favourite_mode = ?
+          WHERE id = ?
+        `,
+        [newXp, newLevel, won ? 1 : 0, won ? 0 : 1, guesses, mode || user.favourite_mode, user.id]
+      );
 
       results.push({
         userId: user.id,
@@ -134,87 +152,102 @@ export function recordMatchResult({ matchId: providedMatchId = null, roomCode, m
         lightning: Boolean(p.lightning),
       });
     }
-    db.exec('COMMIT;');
-
-    // Unlock achievements outside the core insert transaction
-    for (const r of results) {
-      const unlocked = [];
-      const tryUnlock = id => {
-        const a = unlockAchievement(r.userId, id);
-        if (a) unlocked.push(a);
-      };
-      tryUnlock('first_match');
-      if (r.won) tryUnlock('first_win');
-      if (r.guesses >= 3) tryUnlock('perfect_guess');
-      if (r.lightning) tryUnlock('speed_demon');
-      if (r.drawerPoints > 0) tryUnlock('artist');
-      if (mode !== 'classic') tryUnlock('game_explorer');
-      if (r.won && r.score >= 1000) tryUnlock('comeback_champ');
-      if (r.won && mode === 'royale') tryUnlock('royale_champ');
-      if (mode === 'copycat' && r.score >= 400) tryUnlock('copycat_master');
-      r.unlockedAchievements = unlocked;
-    }
-
     return { matchId, results };
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
+  });
+
+  if (coreOutcome.duplicate) return coreOutcome;
+
+  // Unlock achievements outside the core insert transaction
+  for (const r of coreOutcome.results) {
+    const unlocked = [];
+    const tryUnlock = async id => {
+      const a = await unlockAchievement(r.userId, id);
+      if (a) unlocked.push(a);
+    };
+    await tryUnlock('first_match');
+    if (r.won) await tryUnlock('first_win');
+    if (r.guesses >= 3) await tryUnlock('perfect_guess');
+    if (r.lightning) await tryUnlock('speed_demon');
+    if (r.drawerPoints > 0) await tryUnlock('artist');
+    if (mode !== 'classic') await tryUnlock('game_explorer');
+    if (r.won && r.score >= 1000) await tryUnlock('comeback_champ');
+    if (r.won && mode === 'royale') await tryUnlock('royale_champ');
+    if (mode === 'copycat' && r.score >= 400) await tryUnlock('copycat_master');
+    r.unlockedAchievements = unlocked;
   }
+
+  return coreOutcome;
 }
 
-export function getMatchHistory(userId, limit = 20) {
-  const db = getDb();
+export async function getMatchHistory(userId, limit = 20) {
+  const db = getAsyncDb();
   if (!db) return [];
   const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
-  return db.prepare(`
-    SELECT m.id, m.room_code AS roomCode, m.mode, m.duration_ms AS durationMs,
-           m.player_count AS playerCount, m.created_at AS createdAt,
-           mp.score, mp.placement, mp.correct_guesses AS correctGuesses, mp.xp_earned AS xpEarned
-    FROM match_players mp
-    JOIN matches m ON m.id = mp.match_id
-    WHERE mp.user_id = ?
-    ORDER BY m.created_at DESC
-    LIMIT ?
-  `).all(userId, safeLimit);
+  return db.all(
+    `
+      SELECT m.id, m.room_code AS roomCode, m.mode, m.duration_ms AS durationMs,
+             m.player_count AS playerCount, m.created_at AS createdAt,
+             mp.score, mp.placement, mp.correct_guesses AS correctGuesses, mp.xp_earned AS xpEarned
+      FROM match_players mp
+      JOIN matches m ON m.id = mp.match_id
+      WHERE mp.user_id = ?
+      ORDER BY m.created_at DESC
+      LIMIT ?
+    `,
+    [userId, safeLimit]
+  );
 }
 
-export function claimDailyChallenge(userId, date = new Date()) {
-  const db = getDb();
+export async function claimDailyChallenge(userId, date = new Date()) {
+  const db = getAsyncDb();
   if (!db) return { error: 'Database unavailable.' };
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  if (!user) return { error: 'Account not found.' };
-
   const daily = getDailyChallenge(date);
-  const already = db.prepare('SELECT 1 FROM daily_claims WHERE user_id = ? AND challenge_date = ?')
-    .get(userId, daily.date);
-  if (already) return { error: 'Daily challenge reward already claimed for today (UTC).' };
-
   const prevDate = new Date(date.getTime() - 24 * 60 * 60 * 1000);
   const yesterdayKey = getDailyChallenge(prevDate).date;
-  const newStreak = user.last_daily_date === yesterdayKey ? (user.daily_streak || 0) + 1 : 1;
-  const newXp = (user.xp || 0) + XP_RULES.DAILY_CHALLENGE;
-  const newLevel = levelFromXp(newXp);
 
-  db.exec('BEGIN;');
+  let claimOutcome;
   try {
-    db.prepare('INSERT INTO daily_claims (user_id, challenge_date, word, xp_earned, claimed_at) VALUES (?, ?, ?, ?, ?)')
-      .run(userId, daily.date, daily.word, XP_RULES.DAILY_CHALLENGE, Date.now());
-    db.prepare('UPDATE users SET xp = ?, level = ?, daily_streak = ?, last_daily_date = ? WHERE id = ?')
-      .run(newXp, newLevel, newStreak, daily.date, userId);
-    db.exec('COMMIT;');
+    claimOutcome = await db.transaction(async tx => {
+      const user = await tx.get('SELECT * FROM users WHERE id = ?', [userId]);
+      if (!user) return { error: 'Account not found.' };
+
+      const already = await tx.get(
+        'SELECT 1 FROM daily_claims WHERE user_id = ? AND challenge_date = ?',
+        [userId, daily.date]
+      );
+      if (already) return { error: 'Daily challenge reward already claimed for today (UTC).' };
+
+      const newStreak = user.last_daily_date === yesterdayKey ? (user.daily_streak || 0) + 1 : 1;
+      const newXp = (user.xp || 0) + XP_RULES.DAILY_CHALLENGE;
+      const newLevel = levelFromXp(newXp);
+
+      await tx.run(
+        'INSERT INTO daily_claims (user_id, challenge_date, word, xp_earned, claimed_at) VALUES (?, ?, ?, ?, ?)',
+        [userId, daily.date, daily.word, XP_RULES.DAILY_CHALLENGE, Date.now()]
+      );
+      await tx.run(
+        'UPDATE users SET xp = ?, level = ?, daily_streak = ?, last_daily_date = ? WHERE id = ?',
+        [newXp, newLevel, newStreak, daily.date, userId]
+      );
+      return { ok: true, dailyStreak: newStreak, level: newLevel };
+    });
   } catch (err) {
-    db.exec('ROLLBACK;');
-    return { error: 'Daily challenge reward already claimed for today (UTC).' };
+    if (String(err?.message || '').includes('UNIQUE')) {
+      return { error: 'Daily challenge reward already claimed for today (UTC).' };
+    }
+    throw err;
   }
 
-  const unlocked = unlockAchievement(userId, 'daily_challenger');
+  if (claimOutcome.error) return claimOutcome;
+
+  const unlocked = await unlockAchievement(userId, 'daily_challenger');
   return {
     ok: true,
     date: daily.date,
     word: daily.word,
     xpEarned: XP_RULES.DAILY_CHALLENGE,
-    dailyStreak: newStreak,
-    level: newLevel,
+    dailyStreak: claimOutcome.dailyStreak,
+    level: claimOutcome.level,
     unlockedAchievement: unlocked,
   };
 }

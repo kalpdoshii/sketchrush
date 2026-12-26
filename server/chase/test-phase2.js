@@ -5,7 +5,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { io } from '../../client/node_modules/socket.io-client/build/esm/index.js';
-import { initDatabase, closeDatabase, getDb } from '../db.js';
+import { initAsyncDatabase, closeAsyncDatabase, getAsyncDb } from '../db.js';
 import { createChaseRoomStore, verifyChaseToken } from './roomStore.js';
 import { createGame, loadChaseMap } from './engine.js';
 import { saveChaseMatch } from './persistence.js';
@@ -57,13 +57,14 @@ async function run() {
     assert.strictEqual(store.size(), 0, 'Empty room must be cleaned up');
   });
 
-  await test('SQLite migration v2 is additive, idempotent, enforces FKs, and saveChaseMatch is idempotent', () => {
-    initDatabase(dbUnit);
-    // Re-running initDatabase must be idempotent
-    initDatabase(dbUnit);
-    const db = getDb();
-    const versions = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(r => r.version);
-    assert.deepStrictEqual(versions, [1, 2]);
+  await test('SQLite migration v2/v3 is additive, idempotent, enforces FKs, and saveChaseMatch is idempotent', async () => {
+    await initAsyncDatabase({ customPath: dbUnit });
+    // Re-running initAsyncDatabase must be idempotent
+    await closeAsyncDatabase();
+    await initAsyncDatabase({ customPath: dbUnit });
+    const db = getAsyncDb();
+    const versions = (await db.all('SELECT version FROM schema_migrations ORDER BY version')).map(r => r.version);
+    assert.deepStrictEqual(versions, [1, 2, 3]);
 
     const map = loadChaseMap();
     const gs = createGame({
@@ -93,21 +94,21 @@ async function run() {
       ]),
     };
 
-    const first = saveChaseMatch(fakeRoom);
+    const first = await saveChaseMatch(fakeRoom);
     assert.strictEqual(first.duplicate, false);
-    const second = saveChaseMatch(fakeRoom);
+    const second = await saveChaseMatch(fakeRoom);
     assert.strictEqual(second.duplicate, true);
     // Even if in-memory flag reset, DB INSERT OR IGNORE prevents duplicates
     fakeRoom.matchPersisted = false;
-    const third = saveChaseMatch(fakeRoom);
+    const third = await saveChaseMatch(fakeRoom);
     assert.strictEqual(third.duplicate, true);
 
-    const row = db.prepare('SELECT * FROM chase_matches WHERE id = ?').get('chase-unit-m1');
+    const row = await db.get('SELECT * FROM chase_matches WHERE id = ?', ['chase-unit-m1']);
     assert.strictEqual(row.winner_role, 'detectives');
     assert.strictEqual(row.player_count, 3);
-    assert.strictEqual(db.prepare('SELECT COUNT(*) AS c FROM chase_match_players WHERE match_id = ?').get('chase-unit-m1').c, 3);
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS c FROM chase_match_players WHERE match_id = ?', ['chase-unit-m1'])).c, 3);
 
-    closeDatabase();
+    await closeAsyncDatabase();
   });
 
   // 2. Live multi-client Socket.IO integration tests

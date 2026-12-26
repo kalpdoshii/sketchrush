@@ -8,7 +8,8 @@ import { isPlainObject } from './validation.js';
 import { createRateLimiter } from './rateLimiter.js';
 import { createRoomStore } from './roomStore.js';
 import { createGameEngine } from './gameEngine.js';
-import { initDatabase, closeDatabase, getDb } from './db.js';
+import { initAsyncDatabase, closeAsyncDatabase, getAsyncDb } from './db.js';
+import { loadHallOfFameFromDb } from './hallOfFame.js';
 import { startSessionCleanup, stopSessionCleanup } from './auth.js';
 import { createApiRouter } from './routes/apiRoutes.js';
 import { createSessionRegistry } from './sessionRegistry.js';
@@ -38,12 +39,6 @@ app.use((req, res, next) => {
 
 const http = createServer(app);
 const corsOrigin = resolveCorsOrigin();
-
-try {
-  initDatabase();
-} catch (err) {
-  console.warn('[db] Failed to initialize SQLite (continuing in guest-only mode):', err?.message || err);
-}
 
 const roomStore = createRoomStore();
 const chaseRoomStore = createChaseRoomStore();
@@ -78,8 +73,9 @@ if (hasClientDist) {
   app.get('/', (_, res) => res.send('OK'));
 }
 
-app.get('/health', (_, res) => {
-  const dbOk = Boolean(getDb());
+app.get('/health', async (_, res) => {
+  const db = getAsyncDb();
+  const dbOk = db ? await db.healthCheck() : false;
   res.status(dbOk ? 200 : 503).json({
     ok: true,
     dbOk,
@@ -102,20 +98,26 @@ io.on('connection', socket => {
     return [r, r?.players.get(socket.data.id) || r?.spectators?.get(socket.data.id)];
   };
 
-  // Unified safe handler: enforces rate limits, object payload normalization, and error isolation.
+  // Unified safe handler: enforces rate limits, object payload normalization, single ack, and async error isolation.
   const on = (eventName, fn) => {
     socket.on(eventName, (rawData, rawAck) => {
-      const ack = typeof rawAck === 'function' ? rawAck : () => {};
+      let acked = false;
+      const ack = payload => {
+        if (acked) return;
+        acked = true;
+        if (typeof rawAck === 'function') rawAck(payload);
+      };
       if (!rateLimiter.allow(socket, eventName)) {
         return ack({ error: 'Too many requests. Slow down and try again.' });
       }
       const data = isPlainObject(rawData) ? rawData : {};
-      try {
-        fn(data, ack);
-      } catch (err) {
-        console.error(`[socket:${eventName}] unhandled error:`, err?.message || err);
-        ack({ error: 'Unexpected server error.' });
-      }
+      Promise.resolve()
+        .then(() => fn(data, ack))
+        .catch(err => {
+          const label = err?.code || err?.name || 'Error';
+          console.error(`[socket:${eventName}] unhandled error:`, label);
+          ack({ error: 'Unexpected server error.' });
+        });
     });
   };
 
@@ -131,17 +133,41 @@ const cleanupTimer = roomStore.startIdleCleanup(io, r => engine.clearRoomTimers(
 const chaseCleanupTimer = chaseRoomStore.startIdleCleanup();
 startSessionCleanup();
 
-function shutdown() {
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   clearInterval(cleanupTimer);
   clearInterval(chaseCleanupTimer);
   stopSessionCleanup();
   sessionRegistry.clearAll();
-  closeDatabase();
+  await closeAsyncDatabase();
   io.close(() => process.exit(0));
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => { shutdown().catch(() => process.exit(1)); });
+process.on('SIGTERM', () => { shutdown().catch(() => process.exit(1)); });
 
-http.listen(PORT, '0.0.0.0', () => {
-  console.log(`SketchRush server on :${PORT} (maxRooms=${ROOM_LIMITS.MAX_ROOMS})`);
+async function start() {
+  const usingTurso = Boolean(process.env.TURSO_DATABASE_URL?.trim());
+  try {
+    await initAsyncDatabase();
+    await loadHallOfFameFromDb();
+  } catch (err) {
+    const label = err?.code || err?.name || 'Error';
+    if (usingTurso) {
+      console.error('[db] Failed to initialize remote database (refusing to start):', label);
+      process.exit(1);
+    }
+    console.warn('[db] Failed to initialize local SQLite (continuing in guest-only mode):', label);
+  }
+
+  http.listen(PORT, '0.0.0.0', () => {
+    console.log(`SketchRush server on :${PORT} (maxRooms=${ROOM_LIMITS.MAX_ROOMS})`);
+  });
+}
+
+start().catch(err => {
+  const label = err?.code || err?.name || 'Error';
+  console.error('[server] Fatal startup error:', label);
+  process.exit(1);
 });
