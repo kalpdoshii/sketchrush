@@ -161,6 +161,38 @@ const MIGRATIONS = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS chase_matches (
+        id TEXT PRIMARY KEY,
+        room_code TEXT NOT NULL,
+        map_version TEXT NOT NULL,
+        player_count INTEGER NOT NULL,
+        winner_role TEXT NOT NULL,
+        end_reason TEXT NOT NULL,
+        rounds_played INTEGER NOT NULL DEFAULT 1,
+        max_rounds INTEGER NOT NULL DEFAULT 12,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_chase_matches_created ON chase_matches(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS chase_match_players (
+        match_id TEXT NOT NULL,
+        user_id TEXT,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        captured_fugitive INTEGER NOT NULL DEFAULT 0,
+        moves_made INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (match_id, display_name),
+        FOREIGN KEY (match_id) REFERENCES chase_matches(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_chase_match_players_user ON chase_match_players(user_id);
+    `,
+  },
 ];
 
 let instance = null;

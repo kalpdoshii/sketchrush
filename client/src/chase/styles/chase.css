@@ -1,0 +1,109 @@
+/* CHASE INDIA — Ahmedabad Edition scoped theme (warm parchment, deep navy, saffron, teal) */
+.chase-root {
+  --ci-bg: #f6f0e4;
+  --ci-surface: #fffdf8;
+  --ci-surface-alt: #efe6d5;
+  --ci-ink: #14213d;
+  --ci-ink-muted: #4b5568;
+  --ci-saffron: #ea580c;
+  --ci-saffron-soft: #ffedd5;
+  --ci-teal: #0d9488;
+  --ci-teal-soft: #ccfbf1;
+  --ci-navy: #14213d;
+  --ci-navy-soft: #e2e8f0;
+  --ci-border: #d8ccb8;
+  --ci-danger: #be123c;
+  min-height: 100dvh;
+  background:
+    radial-gradient(circle at 12% 10%, rgba(234, 88, 12, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 88% 90%, rgba(13, 148, 136, 0.09) 0%, transparent 45%),
+    var(--ci-bg);
+  color: var(--ci-ink);
+  font-family: 'Baloo 2', system-ui, sans-serif;
+}
+
+.ci-card {
+  background: var(--ci-surface);
+  border: 1.5px solid var(--ci-border);
+  border-radius: 1.15rem;
+  box-shadow: 0 8px 24px -14px rgba(20, 33, 61, 0.22);
+}
+
+.ci-btn-primary {
+  background: var(--ci-navy);
+  color: #fff;
+  border: 1.5px solid var(--ci-navy);
+  border-radius: 0.9rem;
+  font-weight: 800;
+  transition: transform 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+.ci-btn-primary:hover:not(:disabled) { background: #1e315c; }
+.ci-btn-primary:active:not(:disabled) { transform: scale(0.98); }
+.ci-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ci-btn-saffron {
+  background: var(--ci-saffron);
+  color: #fff;
+  border: 1.5px solid #c2410c;
+  border-radius: 0.9rem;
+  font-weight: 800;
+  transition: transform 140ms ease, filter 140ms ease, opacity 140ms ease;
+}
+.ci-btn-saffron:hover:not(:disabled) { filter: brightness(1.06); }
+.ci-btn-saffron:active:not(:disabled) { transform: scale(0.98); }
+.ci-btn-saffron:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ci-btn-outline {
+  background: var(--ci-surface);
+  color: var(--ci-ink);
+  border: 1.5px solid var(--ci-border);
+  border-radius: 0.9rem;
+  font-weight: 700;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.ci-btn-outline:hover:not(:disabled) { background: var(--ci-surface-alt); border-color: var(--ci-ink); }
+.ci-btn-outline:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ci-input {
+  background: #fff;
+  color: var(--ci-ink);
+  border: 1.5px solid var(--ci-border);
+  border-radius: 0.9rem;
+  padding: 0.65rem 0.9rem;
+  font-weight: 600;
+  min-width: 0;
+}
+.ci-input:focus {
+  outline: none;
+  border-color: var(--ci-saffron);
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.2);
+}
+
+.ci-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.ci-touch-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.chase-root :focus-visible {
+  outline: 2px solid var(--ci-saffron);
+  outline-offset: 2px;
+}
+
+@keyframes ciPulse {
+  0%, 100% { opacity: 0.95; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(1.65); }
+}
+.ci-reveal-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ciPulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ci-reveal-pulse { animation: none !important; }
+  .chase-root *, .chase-root *::before, .chase-root *::after { transition-duration: 0.01ms !important; }
+}

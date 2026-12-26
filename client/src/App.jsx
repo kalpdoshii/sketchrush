@@ -1,12 +1,14 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
-import { Calendar, Home as HomeIcon, KeyRound, Palette, Sparkles, Trophy, Users, Zap } from 'lucide-react';
+import { Calendar, Compass, Home as HomeIcon, KeyRound, Palette, Sparkles, Trophy, Users, Zap } from 'lucide-react';
 import { socket } from './socket.js';
 import { Badge, Button, Card, Toast } from './components/ui.jsx';
 
 const TVView = lazy(() => import('./TVView.jsx'));
 const MobileController = lazy(() => import('./MobileController.jsx'));
 const PlayerHub = lazy(() => import('./components/PlayerHub.jsx'));
+const ChaseApp = lazy(() => import('./chase/ChaseApp.jsx'));
+const ChaseDisplay = lazy(() => import('./chase/ChaseDisplay.jsx'));
 
 const MODES = [
   ['Classic', 'Draw & guess'],
@@ -137,6 +139,22 @@ function Home() {
           </a>
         </div>
 
+        <a
+          href="/chase"
+          className="glass card-hover flex items-center justify-between gap-3 px-4 py-3 text-left border-teal-300/30"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-teal-400/20 text-teal-200">
+              <Compass className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-teal-100">CHASE INDIA — Ahmedabad Edition</p>
+              <p className="text-xs text-white/65 truncate">3–8 players · Hidden-movement detective game</p>
+            </div>
+          </div>
+          <Badge tone="emerald">Play →</Badge>
+        </a>
+
         {daily && (
           <a
             href="/hub"
@@ -202,7 +220,7 @@ function Home() {
 }
 
 export default function App() {
-  const [, page, code] = location.pathname.split('/');
+  const [, page, code, subCode] = location.pathname.split('/');
   const fallback = (
     <main className="grid min-h-dvh place-items-center text-xl font-bold text-orange-200" role="status">
       Loading SketchRush…
@@ -211,5 +229,12 @@ export default function App() {
   if (page === 'tv') return <Suspense fallback={fallback}><TVView /><Analytics /></Suspense>;
   if (page === 'play') return <Suspense fallback={fallback}><MobileController initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   if (page === 'hub') return <Suspense fallback={fallback}><PlayerHub /><Analytics /></Suspense>;
+  if (page === 'chase' && code === 'display') {
+    return <Suspense fallback={fallback}><ChaseDisplay code={(subCode || '').toUpperCase()} /><Analytics /></Suspense>;
+  }
+  if (page === 'chase' && code === 'join') {
+    return <Suspense fallback={fallback}><ChaseApp initialCode={(subCode || '').toUpperCase()} /><Analytics /></Suspense>;
+  }
+  if (page === 'chase') return <Suspense fallback={fallback}><ChaseApp initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   return <Home />;
 }

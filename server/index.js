@@ -16,6 +16,8 @@ import { registerRoomHandlers } from './handlers/roomHandlers.js';
 import { registerDrawHandlers } from './handlers/drawHandlers.js';
 import { registerGameHandlers } from './handlers/gameHandlers.js';
 import { registerSocialHandlers } from './handlers/socialHandlers.js';
+import { createChaseRoomStore } from './chase/roomStore.js';
+import { registerChaseHandlers } from './chase/handlers.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -44,6 +46,7 @@ try {
 }
 
 const roomStore = createRoomStore();
+const chaseRoomStore = createChaseRoomStore();
 const sessionRegistry = createSessionRegistry(roomStore);
 
 app.use('/api', createApiRouter({
@@ -121,13 +124,16 @@ io.on('connection', socket => {
   registerDrawHandlers(deps);
   registerGameHandlers(deps);
   registerSocialHandlers(deps);
+  registerChaseHandlers({ io, socket, on, chaseRoomStore });
 });
 
 const cleanupTimer = roomStore.startIdleCleanup(io, r => engine.clearRoomTimers(r));
+const chaseCleanupTimer = chaseRoomStore.startIdleCleanup();
 startSessionCleanup();
 
 function shutdown() {
   clearInterval(cleanupTimer);
+  clearInterval(chaseCleanupTimer);
   stopSessionCleanup();
   sessionRegistry.clearAll();
   closeDatabase();

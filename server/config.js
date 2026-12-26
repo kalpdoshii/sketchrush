@@ -99,6 +99,26 @@ export const RATE_LIMITS = {
   'room:lock':    { max: 12, windowMs: 10000 },
   'game:start':   { max: 6, windowMs: 10000 },
   'game:again':   { max: 6, windowMs: 10000 },
+  // CHASE INDIA namespaced rate limits
+  'chase:room:create':   { max: 8, windowMs: 30000 },
+  'chase:room:join':     { max: 12, windowMs: 30000 },
+  'chase:room:rejoin':   { max: 15, windowMs: 30000 },
+  'chase:room:leave':    { max: 10, windowMs: 10000 },
+  'chase:player:ready':  { max: 12, windowMs: 10000 },
+  'chase:config:update': { max: 12, windowMs: 10000 },
+  'chase:game:start':    { max: 6, windowMs: 10000 },
+  'chase:move:request':  { max: 20, windowMs: 5000 },
+  'chase:ability:use':   { max: 10, windowMs: 5000 },
+  'chase:chat:send':     { max: 8, windowMs: 5000 },
+  'chase:game:rematch':  { max: 6, windowMs: 10000 },
+  // CHASE INDIA Phase 6.2 read-only TV display events
+  'chase:display:pair:request': { max: 8, windowMs: 30000 },
+  'chase:display:pair:approve': { max: 10, windowMs: 30000 },
+  'chase:display:pair:cancel':  { max: 10, windowMs: 10000 },
+  'chase:display:join':         { max: 10, windowMs: 30000 },
+  'chase:display:rejoin':       { max: 15, windowMs: 30000 },
+  'chase:display:revoke':       { max: 10, windowMs: 10000 },
+  'chase:display:revoke-all':   { max: 6, windowMs: 10000 },
 };
 
 // In production, do NOT fall back silently to '*'.
