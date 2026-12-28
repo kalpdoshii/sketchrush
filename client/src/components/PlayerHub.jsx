@@ -7,7 +7,9 @@ import {
   AchievementCard, Badge, Button, Card, EmptyState, ErrorState, LoadingState, Modal, StatCard, Toast, XPProgress,
 } from './ui.jsx';
 
-const API_BASE = `${import.meta.env.VITE_SERVER_URL ? import.meta.env.VITE_SERVER_URL.replace(/\/$/, '') : ''}/api`;
+const API_BASE = import.meta.env.VITE_USE_API_PROXY === 'true'
+  ? '/api'
+  : `${import.meta.env.VITE_SERVER_URL ? import.meta.env.VITE_SERVER_URL.replace(/\/$/, '') : ''}/api`;
 
 async function api(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {

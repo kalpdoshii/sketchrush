@@ -19,7 +19,9 @@ const MODES = [
   ['Relay', 'Pass & draw'],
 ];
 
-const API_BASE = `${import.meta.env.VITE_SERVER_URL ? import.meta.env.VITE_SERVER_URL.replace(/\/$/, '') : ''}/api`;
+const API_BASE = import.meta.env.VITE_USE_API_PROXY === 'true'
+  ? '/api'
+  : `${import.meta.env.VITE_SERVER_URL ? import.meta.env.VITE_SERVER_URL.replace(/\/$/, '') : ''}/api`;
 
 function Home() {
   const [name, setName] = useState(() => {
