@@ -54,7 +54,7 @@ sketchrush/
 ## Getting Started
 
 ### Prerequisites
-- **Node.js** 18+ (Node 22 recommended)
+- **Node.js** `>=22.5.0` (required for built-in `node:sqlite`; Node `22.14.0`+ recommended)
 
 ### Installation
 
@@ -113,6 +113,12 @@ Open:
 ```bash
 # Run server integration & security tests
 cd server && npm test
+
+# Run database adapter, Hall of Fame, and async DB/API tests
+cd server && node test-db-adapter.js && node test-halloffame.js && node test-phase5.js && node test-phase7-2.js
+
+# Run CHASE INDIA unit, integration, and E2E tests
+cd server && node chase/test-phase1.js && node chase/test-phase2.js && node chase/test-phase4.js && node chase/test-phase6-2.js && node chase/test-phase6-4.js
 
 # Build client for production
 cd client && npm run build

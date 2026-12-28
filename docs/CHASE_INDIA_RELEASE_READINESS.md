@@ -1,8 +1,10 @@
 # CHASE INDIA — Release Readiness Summary
 
 **Repository:** `kalpdoshii/sketchrush`  
-**Branch:** `feature/sketchrush-2.0` (`0d8c288`)  
+**Branch:** `feature/sketchrush-2.0` (PR `#2` open, ready for review, and unmerged; commit `6a1a940` latest pushed HEAD)  
 **Status:** **`READY FOR DEPLOYMENT REVIEW`** *(not authorization to deploy)*
+
+> **Verification distinction:** Passing automated CI verifies build and test suites only. It is **not** independent human code review, production approval, or authorization to merge or deploy to Production.
 
 ## 1. Architecture Summary
 - Second independent hidden-movement game living alongside SketchRush with **zero new npm dependencies**.
@@ -23,7 +25,9 @@ Uses the exact same runtime & env vars as SketchRush 2.0 (`docs/DEPLOYMENT.md`):
 - **Local startup:** `cd server && npm start` and `cd client && npm run dev`.
 - **Build & test:**
   - `cd client && npm run build`
-  - `cd server && node chase/test-phase1.js && node chase/test-phase2.js && node chase/test-phase4.js`
+  - `cd server && npm test`
+  - `cd server && node test-db-adapter.js && node test-halloffame.js && node test-phase5.js && node test-phase7-2.js`
+  - `cd server && node chase/test-phase1.js && node chase/test-phase2.js && node chase/test-phase4.js && node chase/test-phase6-2.js && node chase/test-phase6-4.js`
 
 ## 4. Security, Persistence & Limitations
 - **Privacy:** `chase:state` is strictly unicast per player via `io.to('chase:priv:' + player.id)`. Detective & Public payloads never expose hidden Fugitive positions, route history, `rejoinSecret`/`tokenHash`, or `black`/`double` tickets.

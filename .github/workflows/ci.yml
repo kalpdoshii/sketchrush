@@ -9,6 +9,7 @@ on:
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +24,33 @@ jobs:
       - name: Run server integration tests
         working-directory: server
         run: npm test
+      - name: Run database adapter tests
+        working-directory: server
+        run: node test-db-adapter.js
+      - name: Run Hall of Fame persistence tests
+        working-directory: server
+        run: node test-halloffame.js
+      - name: Run Phase 5 async API & DB tests
+        working-directory: server
+        run: node test-phase5.js
+      - name: Run Phase 7.2 reliability & cleanup tests
+        working-directory: server
+        run: node test-phase7-2.js
+      - name: Run CHASE INDIA Phase 1 unit tests
+        working-directory: server
+        run: node chase/test-phase1.js
+      - name: Run CHASE INDIA Phase 2 room & DB tests
+        working-directory: server
+        run: node chase/test-phase2.js
+      - name: Run CHASE INDIA Phase 4 ability unit tests
+        working-directory: server
+        run: node chase/test-phase4.js
+      - name: Run CHASE INDIA Phase 6.2 display tests
+        working-directory: server
+        run: node chase/test-phase6-2.js
+      - name: Run CHASE INDIA Phase 6.4 E2E tests
+        working-directory: server
+        run: node chase/test-phase6-4.js
       - name: Build client
         working-directory: client
         run: npm run build
