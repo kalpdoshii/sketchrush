@@ -1,0 +1,9 @@
+{
+  "version": "ahmedabad-v1",
+  "city": "Ahmedabad, Gujarat, India",
+  "coordinateSystem": {
+    "board": { "minX": 0, "maxX": 1000, "minY": 0, "maxY": 700, "description": "Spaced board-game layout optimized for readability and touch targets." },
+    "geo": { "minX": 0, "maxX": 1000, "minY": 0, "maxY": 700, "description": "Approximate geographic-inspired presentation coordinates oriented around the Sabarmati River (not authoritative GPS data)." }
+  },
+  "notes": "Edges marked 'gameplay_abstraction' are fictional game-board links. Real-world BRTS and Metro routes are not claimed unless explicitly verified."
+}

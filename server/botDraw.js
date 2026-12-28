@@ -1,6 +1,8 @@
 import { randomUUID, randomInt } from 'crypto';
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
+import { getBotProfile } from './botProfiles.js';
+import { validateRelayStroke } from './validation.js';
 
 const CACHE_FILE = join(import.meta.dirname, 'bot-cache.json');
 const QUICKDRAW_FILE = join(import.meta.dirname, 'quickdraw.json');
@@ -346,16 +348,50 @@ export async function resolveBotStrokes(word) {
   return proceduralSketch(w);
 }
 
+export function getQuickDrawTemplates() {
+  return quickDraw;
+}
+
+const CHAOS_COLORS = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#a855f7', '#ec4899'];
+
+export function applyPersonalityToStrokes(strokes, profileId = 'artist') {
+  const profile = getBotProfile(profileId);
+  const keepCount = Math.max(1, Math.round(strokes.length * profile.completeness));
+  const selected = strokes.slice(0, keepCount);
+
+  return selected.map((s, idx) => {
+    const color = profile.randomColors
+      ? CHAOS_COLORS[(idx + randomInt(CHAOS_COLORS.length)) % CHAOS_COLORS.length]
+      : s.color;
+    const points = s.points.map(([x, y]) => {
+      if (!profile.jitter) return [clamp(x), clamp(y)];
+      const dx = (Math.random() - 0.5) * 2 * profile.jitter;
+      const dy = (Math.random() - 0.5) * 2 * profile.jitter;
+      return [clamp(x + dx), clamp(y + dy)];
+    });
+    return validateRelayStroke({
+      id: randomUUID(),
+      color,
+      size: s.size || 0.018,
+      shape: s.shape || 'free',
+      brushType: 'pen',
+      points,
+    });
+  }).filter(Boolean);
+}
+
 // Streams each stroke point-by-point via draw:start + draw:move so it animates live!
-export async function scheduleBotDrawing(r, io) {
+export async function scheduleBotDrawing(r, io, personalityId = 'artist') {
   const targetWord = r.word;
-  const strokes = await resolveBotStrokes(targetWord);
+  const profile = getBotProfile(personalityId);
+  const rawStrokes = await resolveBotStrokes(targetWord);
   if (r.phase !== 'DRAWING' || r.word !== targetWord) return;
 
+  const strokes = applyPersonalityToStrokes(rawStrokes, profile.id);
   let cursor = 550;
   for (const s of strokes) {
     if (!s.points?.length) continue;
-    const id = randomUUID();
+    const id = s.id;
     const first = s.points[0];
     const startTimer = setTimeout(() => {
       if (r.phase !== 'DRAWING' || r.word !== targetWord) return;
@@ -366,7 +402,7 @@ export async function scheduleBotDrawing(r, io) {
     (r.botTimers ||= []).push(startTimer);
 
     const rest = s.points.slice(1);
-    const stepMs = rest.length > 15 ? 40 : 65;
+    const stepMs = rest.length > 15 ? Math.max(18, Math.round(profile.stepMs * 0.72)) : profile.stepMs;
     rest.forEach((pt, idx) => {
       const moveTimer = setTimeout(() => {
         if (r.phase !== 'DRAWING' || r.word !== targetWord) return;
@@ -378,7 +414,7 @@ export async function scheduleBotDrawing(r, io) {
       (r.botTimers ||= []).push(moveTimer);
     });
 
-    cursor += rest.length * stepMs + 280;
+    cursor += rest.length * stepMs + profile.gapMs;
     if (cursor > 26000) break; // keep drawings snappy within turn timer
   }
 }

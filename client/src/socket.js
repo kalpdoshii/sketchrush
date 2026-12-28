@@ -5,8 +5,16 @@ import { useEffect, useState } from 'react';
 let strokes = [];
 const subs = new Set();
 const changed = () => subs.forEach(f => f());
-const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
-export const socket = io(SERVER_URL);
+export function resolveSocketConfig(rawUrl) {
+  const cleaned = typeof rawUrl === 'string' ? rawUrl.trim().replace(/\/+$/, '') : '';
+  return {
+    url: cleaned || undefined, // undefined => same-origin (works with Vite proxy in dev & reverse proxy in prod)
+    options: { withCredentials: true },
+  };
+}
+
+const { url: SERVER_URL, options: SOCKET_OPTIONS } = resolveSocketConfig(import.meta.env.VITE_SERVER_URL);
+export const socket = io(SERVER_URL, SOCKET_OPTIONS);
 
 export const getStrokes = () => strokes;
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };

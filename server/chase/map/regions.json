@@ -1,0 +1,8 @@
+[
+  { "id": "old_ahmedabad", "name": "Old Ahmedabad", "color": "#f59e0b", "label": { "board": { "x": 635, "y": 330 }, "geo": { "x": 620, "y": 330 } } },
+  { "id": "riverfront", "name": "Sabarmati Riverfront", "color": "#38bdf8", "label": { "board": { "x": 495, "y": 295 }, "geo": { "x": 495, "y": 295 } } },
+  { "id": "central", "name": "Central Ahmedabad", "color": "#a855f7", "label": { "board": { "x": 385, "y": 365 }, "geo": { "x": 395, "y": 360 } } },
+  { "id": "western", "name": "Western Ahmedabad", "color": "#10b981", "label": { "board": { "x": 185, "y": 365 }, "geo": { "x": 195, "y": 360 } } },
+  { "id": "eastern", "name": "Eastern Ahmedabad", "color": "#f43f5e", "label": { "board": { "x": 815, "y": 420 }, "geo": { "x": 810, "y": 430 } } },
+  { "id": "northern", "name": "Northern Ahmedabad", "color": "#6366f1", "label": { "board": { "x": 485, "y": 110 }, "geo": { "x": 485, "y": 115 } } }
+]
