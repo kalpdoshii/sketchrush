@@ -12,8 +12,65 @@ const PORT = 3365;
 const BASE = `http://127.0.0.1:${PORT}`;
 const map = loadChaseMap();
 
-function makeClient() {
-  return io(BASE, { transports: ['websocket'], forceNew: true, reconnection: false });
+const MAX_LIFECYCLE_EVENTS = 25;
+const clientLifecycles = new Map();
+
+function formatLifecycleDesc(desc) {
+  if (desc === undefined || desc === null) return undefined;
+  if (desc instanceof Error) return desc.message;
+  if (typeof desc === 'object') {
+    try { return JSON.stringify(desc); } catch { return String(desc); }
+  }
+  return String(desc);
+}
+
+function recordLifecycle(label, client, event, extra = {}) {
+  let entries = clientLifecycles.get(label);
+  if (!entries) {
+    entries = [];
+    clientLifecycles.set(label, entries);
+  }
+  entries.push({
+    ts: new Date().toISOString(),
+    label,
+    event,
+    socketId: client.id || null,
+    connected: Boolean(client.connected),
+    ...extra,
+  });
+  if (entries.length > MAX_LIFECYCLE_EVENTS) {
+    entries.splice(0, entries.length - MAX_LIFECYCLE_EVENTS);
+  }
+}
+
+function formatAllClientLifecycles() {
+  if (clientLifecycles.size === 0) return 'lifecycles=<none>';
+  const lines = [];
+  for (const [label, entries] of clientLifecycles.entries()) {
+    lines.push(`  ${label}: ${JSON.stringify(entries)}`);
+  }
+  return `lifecycles=\n${lines.join('\n')}`;
+}
+
+let anonClientSeq = 0;
+function makeClient(label = `client-${++anonClientSeq}`) {
+  const client = io(BASE, { transports: ['websocket'], forceNew: true, reconnection: false });
+  client.on('connect', () => {
+    recordLifecycle(label, client, 'connect');
+  });
+  client.on('disconnect', (reason, description) => {
+    const desc = formatLifecycleDesc(description);
+    recordLifecycle(label, client, 'disconnect', {
+      reason: reason ?? null,
+      ...(desc !== undefined ? { description: desc } : {}),
+    });
+  });
+  client.on('connect_error', err => {
+    recordLifecycle(label, client, 'connect_error', {
+      error: err?.message || String(err),
+    });
+  });
+  return client;
 }
 
 function connect(client) {
@@ -24,10 +81,74 @@ function connect(client) {
   });
 }
 
+const SERVER_DIR = path.join(import.meta.dirname, '..');
+const MAX_LOG_BYTES = 4096;
+
+function createRollingBuffer(maxBytes = MAX_LOG_BYTES) {
+  let buf = Buffer.alloc(0);
+  return {
+    append(chunk) {
+      const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      buf = buf.length === 0 ? incoming : Buffer.concat([buf, incoming]);
+      if (buf.length > maxBytes) {
+        buf = buf.subarray(buf.length - maxBytes);
+      }
+    },
+    toString() {
+      return buf.toString('utf8').trim();
+    },
+  };
+}
+
+let activeServerDiag = () => 'server=not-started';
+
 function emitAck(client, event, payload = {}) {
+  const formatCtx = () => [
+    `connected=${Boolean(client.connected)}`,
+    `socketId=${client.id || 'none'}`,
+    activeServerDiag(),
+    formatAllClientLifecycles(),
+  ].join(' ');
+
+  if (!client.connected) {
+    return Promise.reject(new Error(`Client not connected before emitting ${event}: ${formatCtx()}`));
+  }
+
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`Ack timeout for ${event}`)), 6000);
-    client.emit(event, payload, res => { clearTimeout(t); resolve(res || {}); });
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(t);
+      client.off('disconnect', onDisconnect);
+      client.off('connect_error', onConnectError);
+    };
+    const finishResolve = res => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res || {});
+    };
+    const finishReject = err => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onDisconnect = (reason, description) => {
+      const desc = formatLifecycleDesc(description);
+      const descSuffix = desc !== undefined ? ` description=${desc}` : '';
+      finishReject(new Error(`Socket disconnected during ack for ${event} (reason=${reason}${descSuffix}): ${formatCtx()}`));
+    };
+    const onConnectError = err => {
+      const detail = err?.message || String(err);
+      finishReject(new Error(`Socket connect_error during ack for ${event} (${detail}): ${formatCtx()}`));
+    };
+    const t = setTimeout(() => {
+      finishReject(new Error(`Ack timeout for ${event}: ${formatCtx()}`));
+    }, 6000);
+
+    client.once('disconnect', onDisconnect);
+    client.once('connect_error', onConnectError);
+    client.emit(event, payload, finishResolve);
   });
 }
 
@@ -89,20 +210,71 @@ async function test(name, fn) {
 async function run() {
   console.log('Running CHASE INDIA Phase 6.4 Party Mode Socket.IO integration QA...');
 
+  const stdoutBuf = createRollingBuffer();
+  const stderrBuf = createRollingBuffer();
+
   const srv = spawn(process.execPath, ['index.js'], {
-    cwd: process.cwd(),
+    cwd: SERVER_DIR,
     env: { ...process.env, PORT: String(PORT), DB_PATH: dbFile, NODE_ENV: 'development' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  await new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('Server startup timeout')), 8000);
-    srv.stdout.on('data', chunk => {
-      if (chunk.toString().includes(`:${PORT}`)) { clearTimeout(t); resolve(); }
+  // Register exit handler immediately so an early exit can never be missed.
+  let srvExited = false;
+  let srvExitInfo = { code: null, signal: null };
+  const srvExitPromise = new Promise(resolve => {
+    srv.once('exit', (code, signal) => {
+      srvExited = true;
+      srvExitInfo = { code, signal };
+      resolve(srvExitInfo);
     });
-    srv.stderr.on('data', () => {});
-    srv.once('exit', code => { clearTimeout(t); reject(new Error(`Server exited early: ${code}`)); });
   });
+
+  activeServerDiag = () => {
+    const out = stdoutBuf.toString();
+    const err = stderrBuf.toString();
+    return [
+      `exitCode=${srvExitInfo.code ?? srv.exitCode ?? 'null'}`,
+      `signal=${srvExitInfo.signal ?? srv.signalCode ?? 'null'}`,
+      `stdout=${out ? JSON.stringify(out) : '<empty>'}`,
+      `stderr=${err ? JSON.stringify(err) : '<empty>'}`,
+    ].join(' ');
+  };
+
+  let startupSettled = false;
+  let startupResolve;
+  let startupReject;
+  const startupPromise = new Promise((resolve, reject) => {
+    startupResolve = resolve;
+    startupReject = reject;
+  });
+  const startupTimer = setTimeout(() => {
+    if (!startupSettled) {
+      startupSettled = true;
+      startupReject(new Error(`Server startup timeout: ${activeServerDiag()}`));
+    }
+  }, 8000);
+
+  srv.stdout.on('data', chunk => {
+    stdoutBuf.append(chunk);
+    if (!startupSettled && chunk.toString().includes(`:${PORT}`)) {
+      startupSettled = true;
+      clearTimeout(startupTimer);
+      startupResolve();
+    }
+  });
+  srv.stderr.on('data', chunk => {
+    stderrBuf.append(chunk);
+  });
+  srvExitPromise.then(({ code, signal }) => {
+    if (!startupSettled) {
+      startupSettled = true;
+      clearTimeout(startupTimer);
+      startupReject(new Error(`Server exited early (code=${code} signal=${signal}): ${activeServerDiag()}`));
+    }
+  });
+
+  await startupPromise;
 
   const openClients = [];
   const track = c => { openClients.push(c); return c; };
@@ -110,13 +282,13 @@ async function run() {
   try {
     // 1. 3-player Party Mode + TV pairing + max 3 displays + TV action guards + Fugitive special tickets + abilities
     await test('3-player Party Mode: TV pairing limit, action guards, Fugitive movement (Walk/Bus/Metro/Black/Double), and privacy', async () => {
-      const host = track(makeClient());
-      const p2 = track(makeClient());
-      const p3 = track(makeClient());
-      const tv1 = track(makeClient());
-      const tv2 = track(makeClient());
-      const tv3 = track(makeClient());
-      const tv4 = track(makeClient());
+      const host = track(makeClient('host'));
+      const p2 = track(makeClient('p2'));
+      const p3 = track(makeClient('p3'));
+      const tv1 = track(makeClient('tv1'));
+      const tv2 = track(makeClient('tv2'));
+      const tv3 = track(makeClient('tv3'));
+      const tv4 = track(makeClient('tv4'));
       await Promise.all([host, p2, p3, tv1, tv2, tv3, tv4].map(connect));
 
       const hostState = attachLatest(host, 'chase:state');
@@ -166,13 +338,14 @@ async function run() {
 
       // Identify roles
       const bySocket = [
-        { s: host, box: hostState, name: 'HostA', creds: { code, playerId: cRes.playerId, sessionToken: cRes.sessionToken } },
-        { s: p2, box: p2State, name: 'PlayerB', creds: { code, playerId: j2.playerId, sessionToken: j2.sessionToken } },
-        { s: p3, box: p3State, name: 'PlayerC', creds: { code, playerId: j3.playerId, sessionToken: j3.sessionToken } },
+        { label: 'host', s: host, box: hostState, name: 'HostA', creds: { code, playerId: cRes.playerId, sessionToken: cRes.sessionToken } },
+        { label: 'p2', s: p2, box: p2State, name: 'PlayerB', creds: { code, playerId: j2.playerId, sessionToken: j2.sessionToken } },
+        { label: 'p3', s: p3, box: p3State, name: 'PlayerC', creds: { code, playerId: j3.playerId, sessionToken: j3.sessionToken } },
       ];
       const fug = bySocket.find(x => x.box.value.viewerRole === 'fugitive');
       const dets = bySocket.filter(x => x.box.value.viewerRole === 'detective');
       assert.ok(fug && dets.length === 2);
+      console.log(`  INFO  Fugitive assigned to ${fug.label} (${fug.name})`);
 
       // Verify Fugitive abilities: smoke_screen, decoy, disguise
       const smRes = await emitAck(fug.s, 'chase:ability:use', { abilityId: 'smoke_screen', actionId: 'p64-sm' });
@@ -199,10 +372,20 @@ async function run() {
       });
       assert.ok(badMove.error, 'Invalid destination must be rejected');
 
-      // Fugitive Double Move with Black Ticket on step 1
+      // Fugitive Double Move with Black Ticket on step 1 (avoid Detective-occupied nodes so random spawns cannot self-capture)
+      const occupiedByDetectives = new Set((fug.box.value.detectives || []).map(d => d.nodeId));
       const adj1 = map.adjacency.get(fug.box.value.self.nodeId) || [];
       assert.ok(adj1.length > 0, 'Fugitive start node has adjacent edges');
-      const m1 = { toNodeId: adj1[0].to, transport: adj1[0].transports[0] };
+      const safeEdge1 = adj1.find(e1 => {
+        if (occupiedByDetectives.has(e1.to)) return false;
+        const nextAdj = map.adjacency.get(e1.to) || [];
+        return nextAdj.some(e2 => !occupiedByDetectives.has(e2.to));
+      });
+      assert.ok(
+        safeEdge1,
+        `No safe 2-step double-move path from ${fug.box.value.self.nodeId} avoiding Detectives [${[...occupiedByDetectives].join(', ')}]`
+      );
+      const m1 = { toNodeId: safeEdge1.to, transport: safeEdge1.transports[0] };
       const dmRes = await emitAck(fug.s, 'chase:move:request', {
         toNodeId: m1.toNodeId,
         transport: m1.transport,
@@ -214,10 +397,14 @@ async function run() {
       await wait(150);
       assert.strictEqual(fug.box.value.self.pendingDoubleMove, true, `Expected pendingDoubleMove=true (phase=${fug.box.value.phase}, round=${fug.box.value.round}, active=${fug.box.value.activePlayerId}, self=${fug.box.value.viewerId})`);
 
-      // Step 2 of double move
+      // Step 2 of double move (also avoid Detective-occupied nodes)
       const adj2 = map.adjacency.get(fug.box.value.self.nodeId) || [];
-      assert.ok(adj2.length > 0, 'Step 2 node has adjacent edges');
-      const m2 = { toNodeId: adj2[0].to, transport: adj2[0].transports[0] };
+      const safeEdge2 = adj2.find(e2 => !occupiedByDetectives.has(e2.to));
+      assert.ok(
+        safeEdge2,
+        `No safe step-2 destination from ${fug.box.value.self.nodeId} avoiding Detectives [${[...occupiedByDetectives].join(', ')}]`
+      );
+      const m2 = { toNodeId: safeEdge2.to, transport: safeEdge2.transports[0] };
       const dm2Res = await emitAck(fug.s, 'chase:move:request', {
         toNodeId: m2.toNodeId,
         transport: m2.transport,
@@ -261,7 +448,7 @@ async function run() {
       assert.ok(rrRes.ok, `rapid_response failed: ${rrRes.error}`);
 
       // Unauthorized display rejoin rejected
-      const badTv = track(makeClient());
+      const badTv = track(makeClient('badTv'));
       await connect(badTv);
       const badRej = await emitAck(badTv, 'chase:display:rejoin', { code, displayId: tvCreds[0].displayId, displayToken: 'WRONG_TOKEN' });
       assert.ok(badRej.error, 'Forged display token must be rejected');
@@ -269,7 +456,7 @@ async function run() {
       // TV disconnect & reconnect without affecting player seats
       tv1.disconnect();
       await wait(80);
-      const tv1Back = track(makeClient());
+      const tv1Back = track(makeClient('tv1Back'));
       await connect(tv1Back);
       const rejOk = await emitAck(tv1Back, 'chase:display:rejoin', {
         code, displayId: tvCreds[0].displayId, displayToken: tvCreds[0].displayToken,
@@ -285,22 +472,24 @@ async function run() {
       // Fugitive temp disconnect & reconnect
       fug.s.disconnect();
       await wait(80);
-      const fugBack = track(makeClient());
+      const fugBack = track(makeClient('fugBack'));
       await connect(fugBack);
       const fRej = await emitAck(fugBack, 'chase:room:rejoin', fug.creds);
       assert.ok(fRej.ok, 'Fugitive reconnect must succeed');
 
-      // Active player cannot create/join another room
-      assert.ok((await emitAck(p2, 'chase:room:create', { name: 'Dup' })).error, 'Active player cannot create 2nd room');
-      assert.ok((await emitAck(p2, 'chase:room:join', { code, name: 'Dup' })).error, 'Active player cannot join 2nd room');
-
-      // Chat rate & sync
-      assert.ok((await emitAck(p2, 'chase:chat:send', { text: 'Team search complete!' })).ok);
-
-      // Clean leave & join another room (note: if host was Fugitive, fugBack is their live socket now)
+      // Use live sockets after Fugitive disconnect/reconnect (fug.s may be host, p2, or p3)
       const hostLive = fug.s === host ? fugBack : host;
       const p2Live = fug.s === p2 ? fugBack : p2;
       const p3Live = fug.s === p3 ? fugBack : p3;
+
+      // Active player cannot create/join another room
+      assert.ok((await emitAck(p2Live, 'chase:room:create', { name: 'Dup' })).error, 'Active player cannot create 2nd room');
+      assert.ok((await emitAck(p2Live, 'chase:room:join', { code, name: 'Dup' })).error, 'Active player cannot join 2nd room');
+
+      // Chat rate & sync
+      assert.ok((await emitAck(p2Live, 'chase:chat:send', { text: 'Team search complete!' })).ok);
+
+      // Clean leave & join another room
 
       assert.ok((await emitAck(p3Live, 'chase:room:leave', {})).ok);
       const other = await emitAck(p3Live, 'chase:room:create', { name: 'PlayerC2', avatar: 0 });
@@ -319,11 +508,11 @@ async function run() {
     await test('8-player Party Mode: full capacity, 9th player rejected, strict unicast privacy & TV allowlist', async () => {
       const players = [];
       for (let i = 0; i < 8; i++) {
-        const s = track(makeClient());
+        const s = track(makeClient(`p8-${i + 1}`));
         await connect(s);
         players.push({ s, box: attachLatest(s, 'chase:state'), name: `P${i + 1}` });
       }
-      const tv = track(makeClient());
+      const tv = track(makeClient('p8-tv'));
       await connect(tv);
       const tvBox = attachLatest(tv, 'chase:display:state');
 
@@ -344,7 +533,7 @@ async function run() {
       }
 
       // 9th player rejected
-      const ninth = track(makeClient());
+      const ninth = track(makeClient('p8-9'));
       await connect(ninth);
       const r9 = await emitAck(ninth, 'chase:room:join', { code, name: 'P9', avatar: 0 });
       assert.ok(r9.error, '9th player must be rejected');
@@ -374,10 +563,10 @@ async function run() {
 
     // 3. Rematch flow keeps TV display authorized and resets round cleanly
     await test('Endgame / Rematch preserves TV authorization and resets match state', async () => {
-      const s1 = track(makeClient());
-      const s2 = track(makeClient());
-      const s3 = track(makeClient());
-      const tv = track(makeClient());
+      const s1 = track(makeClient('rematch-s1'));
+      const s2 = track(makeClient('rematch-s2'));
+      const s3 = track(makeClient('rematch-s3'));
+      const tv = track(makeClient('rematch-tv'));
       await Promise.all([s1, s2, s3, tv].map(connect));
 
       const b1 = attachLatest(s1, 'chase:state');
@@ -410,9 +599,37 @@ async function run() {
 
     console.log(`\nALL ${passed} CHASE INDIA PHASE 6.4 PARTY MODE TESTS PASSED`);
   } finally {
-    for (const c of openClients) { try { c.disconnect(); } catch {} }
-    srv.kill('SIGTERM');
-    await wait(250);
+    clearTimeout(startupTimer);
+    for (const c of openClients) {
+      try { c.disconnect(); } catch {}
+    }
+    try {
+      if (!srvExited && srv.exitCode === null && srv.signalCode === null) {
+        try { srv.kill('SIGTERM'); } catch {}
+        let killTimer;
+        const exitedInTime = await Promise.race([
+          srvExitPromise.then(() => true),
+          new Promise(resolve => {
+            killTimer = setTimeout(() => resolve(false), 3000);
+            killTimer.unref?.();
+          }),
+        ]);
+        clearTimeout(killTimer);
+        if (!exitedInTime && !srvExited && srv.exitCode === null && srv.signalCode === null) {
+          try { srv.kill('SIGKILL'); } catch {}
+          let hardTimer;
+          await Promise.race([
+            srvExitPromise,
+            new Promise(resolve => {
+              hardTimer = setTimeout(resolve, 1000);
+              hardTimer.unref?.();
+            }),
+          ]);
+          clearTimeout(hardTimer);
+        }
+      }
+    } catch {}
+    activeServerDiag = () => 'server=stopped';
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
