@@ -8,6 +8,14 @@ import { createGame, loadChaseMap, skipTurnOnTimeout, submitMove, useAbility } f
 import { serializeForDetective, serializeForDisplay, serializeForFugitive } from './serializer.js';
 import { verifyChaseToken } from './roomStore.js';
 import { saveChaseMatch } from './persistence.js';
+import {
+  clearChaseDisplayFields,
+  clearChasePlayerFields,
+  hasActiveChaseMembership,
+  hasActivePartyMembership,
+  hasActiveSketchRushMembership,
+  isSocketAuthorizedPartyHandoff,
+} from '../socketMembership.js';
 
 const privChannel = playerId => `chase:priv:${playerId}`;
 const roomChannel = code => `chase:room:${code}`;
@@ -67,7 +75,7 @@ function serializeForPlayer(room, player) {
   };
 }
 
-export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
+export function registerChaseHandlers({ io, socket, on, chaseRoomStore, roomStore = null, partyStore = null, onGameComplete = null }) {
   const chaseCtx = () => {
     if (socket.data?.chaseRole === 'display') return [null, null];
     const code = socket.data?.chaseCode;
@@ -122,17 +130,38 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
   };
 
   const canStartNewPlayerMembership = () => {
+    if (hasActivePartyMembership(socket, partyStore)) {
+      return { ok: false, error: 'Leave your active party before joining a standalone CHASE INDIA room.' };
+    }
+    if (hasActiveSketchRushMembership(socket, roomStore)) {
+      return { ok: false, error: 'Leave your active SketchRush room before joining CHASE INDIA.' };
+    }
     if (hasActiveDisplayMembership()) {
       return { ok: false, error: 'Display connections cannot create or join a player seat.' };
     }
     if (hasActivePlayerMembership()) {
       return { ok: false, error: 'You are already in a CHASE INDIA room. Leave your current room first.' };
     }
-    // Clear purely dead/stale metadata pointing to a deleted room/player
-    if (socket.data) {
-      if (socket.data.chaseRole === 'player') delete socket.data.chaseRole;
-      delete socket.data.chaseCode;
-      delete socket.data.chasePlayerId;
+    if (hasActiveChaseMembership(socket, chaseRoomStore)) {
+      return { ok: false, error: 'You are already in a CHASE INDIA room. Leave your current room first.' };
+    }
+    // Clear purely dead/stale CHASE player metadata pointing to a deleted room/player
+    clearChasePlayerFields(socket);
+    return { ok: true };
+  };
+
+  const canStartDisplayMembership = (opts = {}) => {
+    if (hasActivePartyMembership(socket, partyStore)) {
+      return { ok: false, error: 'Leave your active party before pairing a standalone CHASE INDIA display.' };
+    }
+    if (hasActiveSketchRushMembership(socket, roomStore)) {
+      return { ok: false, error: 'Leave your active SketchRush room before pairing a CHASE INDIA display.' };
+    }
+    if (socket.data?.chaseRole === 'player' || hasActivePlayerMembership()) {
+      return { ok: false, error: 'Player connections cannot pair or join as a TV display.' };
+    }
+    if (hasActiveChaseMembership(socket, chaseRoomStore, opts)) {
+      return { ok: false, error: 'This connection is already attached to another CHASE INDIA session.' };
     }
     return { ok: true };
   };
@@ -234,6 +263,19 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
       winnerRole: room.gameState?.winnerRole || null,
       endReason: room.gameState?.endReason || null,
     });
+    if (onGameComplete && room.partyCode) {
+      try {
+        onGameComplete({
+          partyCode: room.partyCode,
+          gameId: 'chase',
+          roomCode: room.code,
+          summary: {
+            winnerRole: room.gameState?.winnerRole || null,
+            endReason: room.gameState?.endReason || null,
+          },
+        });
+      } catch {}
+    }
     try {
       await saveChaseMatch(room);
     } catch (err) {
@@ -288,11 +330,18 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
   });
 
   on('chase:room:rejoin', (data, ack) => {
-    if (hasActiveDisplayMembership()) return ack({ error: 'Display connections cannot rejoin as a player.' });
     const code = cleanRoomCode(data.code);
     const playerId = typeof data.playerId === 'string' ? data.playerId : '';
     const token = typeof data.sessionToken === 'string' ? data.sessionToken : '';
-    if (hasActivePlayerMembership() && (socket.data?.chaseCode !== code || socket.data?.chasePlayerId !== playerId)) {
+    const allowPartyHandoff = isSocketAuthorizedPartyHandoff(socket, partyStore, 'chase', code, playerId);
+    if (!allowPartyHandoff && hasActivePartyMembership(socket, partyStore)) {
+      return ack({ error: 'Leave your active party before rejoining a standalone CHASE INDIA room.' });
+    }
+    if (hasActiveSketchRushMembership(socket, roomStore)) {
+      return ack({ error: 'Leave your active SketchRush room before rejoining CHASE INDIA.' });
+    }
+    if (hasActiveDisplayMembership()) return ack({ error: 'Display connections cannot rejoin as a player.' });
+    if (hasActiveChaseMembership(socket, chaseRoomStore, { allowPlayerCode: code, allowPlayerId: playerId })) {
       return ack({ error: 'Socket is already attached to another active player seat.' });
     }
     const room = code ? chaseRoomStore.getRoom(code) : null;
@@ -488,9 +537,8 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
 
   // ---- Phase 6.2 Host-Approved Read-Only TV Display Events ----
   on('chase:display:pair:request', (data, ack) => {
-    if (socket.data?.chaseRole === 'player') {
-      return ack({ error: 'Player connections cannot pair as a TV display.' });
-    }
+    const eligible = canStartDisplayMembership();
+    if (!eligible.ok) return ack({ error: eligible.error });
     const code = cleanRoomCode(data.code);
     if (!code) return ack({ error: 'Invalid room code.' });
     const room = chaseRoomStore.getRoom(code);
@@ -522,7 +570,13 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
       chaseRoomStore.cancelPairingRequest(room, socket.id);
       emitStatePerPlayer(room);
     }
-    if (socket.data) delete socket.data.chasePendingPairCode;
+    if (socket.data) {
+      delete socket.data.chasePendingPairCode;
+      // Clear temporary display role only if no established display session exists.
+      if (socket.data.chaseRole === 'display' && !socket.data.chaseDisplayId && !socket.data.chaseDisplayCode) {
+        delete socket.data.chaseRole;
+      }
+    }
     ack({ ok: true });
   });
 
@@ -564,10 +618,11 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
   });
 
   on('chase:display:join', (data, ack) => {
-    if (socket.data?.chaseRole === 'player') return ack({ error: 'Player connections cannot join as a display.' });
     const code = cleanRoomCode(data.code);
     const displayId = typeof data.displayId === 'string' ? data.displayId.trim() : '';
     const displayToken = typeof data.displayToken === 'string' ? data.displayToken : '';
+    const eligible = canStartDisplayMembership({ allowDisplayCode: code, allowDisplayId: displayId });
+    if (!eligible.ok) return ack({ error: eligible.error });
     const room = code ? chaseRoomStore.getRoom(code) : null;
     const session = chaseRoomStore.verifyDisplaySession(room, displayId, displayToken);
     if (!room || !session) return ack({ error: 'Unauthorized or expired display session.' });
@@ -579,10 +634,11 @@ export function registerChaseHandlers({ io, socket, on, chaseRoomStore }) {
   });
 
   on('chase:display:rejoin', (data, ack) => {
-    if (socket.data?.chaseRole === 'player') return ack({ error: 'Player connections cannot rejoin as a display.' });
     const code = cleanRoomCode(data.code);
     const displayId = typeof data.displayId === 'string' ? data.displayId.trim() : '';
     const displayToken = typeof data.displayToken === 'string' ? data.displayToken : '';
+    const eligible = canStartDisplayMembership({ allowDisplayCode: code, allowDisplayId: displayId });
+    if (!eligible.ok) return ack({ error: eligible.error });
     const room = code ? chaseRoomStore.getRoom(code) : null;
     const session = chaseRoomStore.verifyDisplaySession(room, displayId, displayToken);
     if (!room || !session) return ack({ error: 'Display session expired or revoked.' });

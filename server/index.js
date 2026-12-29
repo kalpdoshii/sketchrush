@@ -19,6 +19,9 @@ import { registerGameHandlers } from './handlers/gameHandlers.js';
 import { registerSocialHandlers } from './handlers/socialHandlers.js';
 import { createChaseRoomStore } from './chase/roomStore.js';
 import { registerChaseHandlers } from './chase/handlers.js';
+import { createPartyStore } from './party/partyStore.js';
+import { createChaseAdapter, createGameAdapterRegistry, createSketchRushAdapter } from './party/gameAdapters.js';
+import { completePartyGame, registerPartyHandlers } from './party/partyHandlers.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -42,6 +45,7 @@ const corsOrigin = resolveCorsOrigin();
 
 const roomStore = createRoomStore();
 const chaseRoomStore = createChaseRoomStore();
+const partyStore = createPartyStore();
 const sessionRegistry = createSessionRegistry(roomStore);
 
 app.use('/api', createApiRouter({
@@ -60,7 +64,13 @@ const io = new Server(http, {
   connectionStateRecovery: { maxDisconnectionDuration: 120000 },
 });
 
-const engine = createGameEngine(io, roomStore);
+let partyAdapters;
+const onPartyGameComplete = info => completePartyGame({ io, partyStore, adapters: partyAdapters, ...info });
+const engine = createGameEngine(io, roomStore, { onGameComplete: onPartyGameComplete });
+partyAdapters = createGameAdapterRegistry([
+  createSketchRushAdapter({ roomStore, engine }),
+  createChaseAdapter({ chaseRoomStore }),
+]);
 const rateLimiter = createRateLimiter();
 
 const serveClient = process.env.SERVE_CLIENT === 'true' || (IS_PROD && process.env.SERVE_CLIENT !== 'false');
@@ -121,16 +131,20 @@ io.on('connection', socket => {
     });
   };
 
-  const deps = { io, socket, on, ctx, roomStore, engine, sessionRegistry };
+  const deps = { io, socket, on, ctx, roomStore, engine, sessionRegistry, chaseRoomStore, partyStore };
   registerRoomHandlers(deps);
   registerDrawHandlers(deps);
   registerGameHandlers(deps);
   registerSocialHandlers(deps);
-  registerChaseHandlers({ io, socket, on, chaseRoomStore });
+  registerChaseHandlers({ io, socket, on, chaseRoomStore, roomStore, partyStore, onGameComplete: onPartyGameComplete });
+  registerPartyHandlers({ io, socket, on, partyStore, adapters: partyAdapters, roomStore, chaseRoomStore });
 });
 
 const cleanupTimer = roomStore.startIdleCleanup(io, r => engine.clearRoomTimers(r));
 const chaseCleanupTimer = chaseRoomStore.startIdleCleanup();
+const partyCleanupTimer = partyStore.startIdleCleanup(session => {
+  partyAdapters.get(session?.gameId)?.cleanup?.(session);
+});
 startSessionCleanup();
 
 let shuttingDown = false;
@@ -139,6 +153,7 @@ async function shutdown() {
   shuttingDown = true;
   clearInterval(cleanupTimer);
   clearInterval(chaseCleanupTimer);
+  clearInterval(partyCleanupTimer);
   stopSessionCleanup();
   sessionRegistry.clearAll();
   await closeAsyncDatabase();

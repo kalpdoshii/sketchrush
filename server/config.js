@@ -119,6 +119,23 @@ export const RATE_LIMITS = {
   'chase:display:rejoin':       { max: 15, windowMs: 30000 },
   'chase:display:revoke':       { max: 10, windowMs: 10000 },
   'chase:display:revoke-all':   { max: 6, windowMs: 10000 },
+  // Unified Party Foundation (Phase 10)
+  'party:create':               { max: 8, windowMs: 30000 },
+  'party:join':                 { max: 12, windowMs: 30000 },
+  'party:rejoin':               { max: 15, windowMs: 30000 },
+  'party:leave':                { max: 10, windowMs: 10000 },
+  'party:close':                { max: 6, windowMs: 10000 },
+  'party:games:list':           { max: 20, windowMs: 10000 },
+  'party:snapshot':             { max: 20, windowMs: 10000 },
+  'party:game:select':          { max: 12, windowMs: 10000 },
+  'party:game:start':           { max: 6, windowMs: 10000 },
+  'party:game:return':          { max: 6, windowMs: 10000 },
+  'party:controller:handoff':   { max: 12, windowMs: 10000 },
+  'party:display:pair:request': { max: 8, windowMs: 30000 },
+  'party:display:pair:approve': { max: 10, windowMs: 30000 },
+  'party:display:pair:cancel':  { max: 10, windowMs: 10000 },
+  'party:display:rejoin':       { max: 15, windowMs: 30000 },
+  'party:display:revoke':       { max: 10, windowMs: 10000 },
 };
 
 // In production, do NOT fall back silently to '*'.

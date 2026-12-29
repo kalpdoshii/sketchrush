@@ -9,7 +9,7 @@ import { getHallOfFame, recordFastestGuess, recordWinnerScore, saveHallOfFame } 
 import { recordMatchResult } from './progression.js';
 import { BOT_QUIPS, BOT_REACTS, RANK, TIME } from './config.js';
 
-export function createGameEngine(io, roomStore) {
+export function createGameEngine(io, roomStore, { onGameComplete = null } = {}) {
   const isBlitz = r => r.rounds > 1 && r.round === r.rounds;
   const online = r => [...r.players.values()].filter(p => p.online);
   const activePlayers = r => online(r).filter(p => !r.eliminated?.has(p.id));
@@ -613,6 +613,18 @@ export function createGameEngine(io, roomStore) {
     r.drawerId = null;
     r.coDrawerId = null;
     sync(r);
+    if (onGameComplete && r.partyCode) {
+      try {
+        onGameComplete({
+          partyCode: r.partyCode,
+          gameId: 'sketchrush',
+          roomCode: r.code,
+          summary: {
+            winners: ranked.slice(0, 3).map(p => ({ name: p.name, score: p.score || 0 })),
+          },
+        });
+      } catch {}
+    }
   }
 
   return {

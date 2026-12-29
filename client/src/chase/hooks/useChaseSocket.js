@@ -1,6 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from '../../socket.js';
 
+export const CHASE_ACK_TIMEOUT_MS = 10000;
+
+/**
+ * Per-call acknowledgement helper with single-settlement guarantee,
+ * immediate disconnect failure, and bounded timeout cleanup.
+ */
+export function emitWithAckWithTimeout(socketInstance, eventName, payload = {}, timeoutMs = CHASE_ACK_TIMEOUT_MS) {
+  return new Promise(resolve => {
+    if (!socketInstance?.connected) {
+      resolve({ error: 'Disconnected from server. Reconnecting…' });
+      return;
+    }
+
+    let settled = false;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      socketInstance.off?.('disconnect', onDisconnect);
+    };
+
+    const settle = result => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result || {});
+    };
+
+    const onDisconnect = () => {
+      settle({ error: 'Connection lost before server responded. Reconnecting…' });
+    };
+
+    timer = setTimeout(() => {
+      settle({ error: 'Request timed out. Please try again.' });
+    }, timeoutMs);
+
+    socketInstance.once?.('disconnect', onDisconnect);
+    try {
+      socketInstance.emit(eventName, payload, ack => {
+        settle(ack || {});
+      });
+    } catch {
+      settle({ error: 'Failed to send request to server.' });
+    }
+  });
+}
+
 /**
  * Reuses the existing SketchRush Socket.IO singleton.
  * Session credentials live strictly in memory (useRef) — never localStorage/sessionStorage.
@@ -16,15 +66,10 @@ export function useChaseSocket() {
 
   const credsRef = useRef(null); // { code, playerId, sessionToken } — in memory only
 
-  const emitWithAck = useCallback((eventName, payload = {}) => {
-    return new Promise(resolve => {
-      if (!socket.connected) {
-        resolve({ error: 'Disconnected from server. Reconnecting…' });
-        return;
-      }
-      socket.emit(eventName, payload, ack => resolve(ack || {}));
-    });
-  }, []);
+  const emitWithAck = useCallback(
+    (eventName, payload = {}) => emitWithAckWithTimeout(socket, eventName, payload, CHASE_ACK_TIMEOUT_MS),
+    []
+  );
 
   useEffect(() => {
     const onConnect = () => {
@@ -94,6 +139,31 @@ export function useChaseSocket() {
     return { ok: true, code: res.code };
   }, [emitWithAck]);
 
+  const rejoinWithHandoff = useCallback(async handoff => {
+    if (!handoff?.roomCode || !handoff?.playerId || !handoff?.sessionToken) {
+      const msg = 'Missing game handoff credentials.';
+      setError(msg);
+      return { ok: false, error: msg };
+    }
+    const creds = {
+      code: handoff.roomCode,
+      playerId: handoff.playerId,
+      sessionToken: handoff.sessionToken,
+    };
+    setBusy(true);
+    setError('');
+    const res = await emitWithAck('chase:room:rejoin', creds);
+    setBusy(false);
+    if (res?.error) {
+      credsRef.current = null;
+      setState(null);
+      setError(res.error);
+      return { ok: false, error: res.error };
+    }
+    credsRef.current = creds;
+    return { ok: true, code: res.code, playerId: res.playerId };
+  }, [emitWithAck]);
+
   const leaveRoom = useCallback(async () => {
     setBusy(true);
     await emitWithAck('chase:room:leave', {});
@@ -127,6 +197,7 @@ export function useChaseSocket() {
     endedNotice,
     createRoom,
     joinRoom,
+    rejoinWithHandoff,
     leaveRoom,
     setReady,
     updateConfig,

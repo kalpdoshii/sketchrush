@@ -9,6 +9,9 @@ const MobileController = lazy(() => import('./MobileController.jsx'));
 const PlayerHub = lazy(() => import('./components/PlayerHub.jsx'));
 const ChaseApp = lazy(() => import('./chase/ChaseApp.jsx'));
 const ChaseDisplay = lazy(() => import('./chase/ChaseDisplay.jsx'));
+const PartyApp = lazy(() => import('./party/PartyApp.jsx'));
+const PartyDisplay = lazy(() => import('./party/PartyDisplay.jsx'));
+const PartyController = lazy(() => import('./party/PartyController.jsx'));
 
 const MODES = [
   ['Classic', 'Draw & guess'],
@@ -142,6 +145,22 @@ function Home() {
         </div>
 
         <a
+          href="/party"
+          className="glass card-hover flex items-center justify-between gap-3 px-4 py-3 text-left border-indigo-300/30"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-400/20 text-indigo-200">
+              <Users className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-indigo-100">Unified Party Lobby</p>
+              <p className="text-xs text-white/65 truncate">Create once · Switch between SketchRush &amp; CHASE INDIA</p>
+            </div>
+          </div>
+          <Badge tone="indigo">Open →</Badge>
+        </a>
+
+        <a
           href="/chase"
           className="glass card-hover flex items-center justify-between gap-3 px-4 py-3 text-left border-teal-300/30"
         >
@@ -231,6 +250,13 @@ export default function App() {
   if (page === 'tv') return <Suspense fallback={fallback}><TVView /><Analytics /></Suspense>;
   if (page === 'play') return <Suspense fallback={fallback}><MobileController initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   if (page === 'hub') return <Suspense fallback={fallback}><PlayerHub /><Analytics /></Suspense>;
+  if (page === 'party' && code === 'display') {
+    return <Suspense fallback={fallback}><PartyDisplay code={(subCode || '').toUpperCase()} /><Analytics /></Suspense>;
+  }
+  if (page === 'party' && code === 'controller') {
+    return <Suspense fallback={fallback}><PartyController code={(subCode || '').toUpperCase()} /><Analytics /></Suspense>;
+  }
+  if (page === 'party') return <Suspense fallback={fallback}><PartyApp initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   if (page === 'chase' && code === 'display') {
     return <Suspense fallback={fallback}><ChaseDisplay code={(subCode || '').toUpperCase()} /><Analytics /></Suspense>;
   }

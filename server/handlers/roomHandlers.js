@@ -3,8 +3,28 @@ import { ALLOWED_FRAMES, AVATAR_COUNT } from '../config.js';
 import { getBotProfile } from '../botProfiles.js';
 import { cleanName, cleanRoomCode, generateSessionToken, verifySessionToken } from '../validation.js';
 import { getUserFromToken, hashToken, parseCookies, SESSION_COOKIE } from '../auth.js';
+import {
+  clearSketchRushFields,
+  hasActiveChaseMembership,
+  hasActivePartyMembership,
+  hasActiveSketchRushMembership,
+  isSocketAuthorizedPartyHandoff,
+} from '../socketMembership.js';
 
-export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, sessionRegistry }) {
+const MAX_QUICK_JOIN_ATTEMPTS = 5;
+
+export function registerRoomHandlers({
+  io,
+  socket,
+  on,
+  ctx,
+  roomStore,
+  engine,
+  sessionRegistry,
+  chaseRoomStore = null,
+  partyStore = null,
+  resolveAccount = getUserFromToken,
+}) {
   function bindSocketAuth(rawToken, account) {
     if (sessionRegistry && rawToken && account?.id) {
       sessionRegistry.register(socket, {
@@ -17,32 +37,65 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     }
   }
 
-  function attach(r, p) {
+  function checkCanJoinSketchRush(opts = {}) {
+    const allowPartyHandoff = Boolean(
+      opts.allowCode &&
+      opts.allowPlayerId &&
+      isSocketAuthorizedPartyHandoff(socket, partyStore, 'sketchrush', opts.allowCode, opts.allowPlayerId)
+    );
+    if (!allowPartyHandoff && hasActivePartyMembership(socket, partyStore)) {
+      return { ok: false, error: 'Leave your active party before joining a standalone SketchRush room.' };
+    }
+    if (hasActiveChaseMembership(socket, chaseRoomStore)) {
+      return { ok: false, error: 'Leave your active CHASE INDIA room or display before joining SketchRush.' };
+    }
+    if (hasActiveSketchRushMembership(socket, roomStore, opts)) {
+      return { ok: false, error: 'You are already in a SketchRush room. Leave your current room first.' };
+    }
+    return { ok: true };
+  }
+
+  function validateSketchRushPlayerJoin(room) {
+    if (!room) return { ok: false, error: 'Room is no longer available.' };
+    if (room.locked) return { ok: false, error: 'Room is locked by the host.' };
+    if (room.phase !== 'WAITING') return { ok: false, error: 'Game has already started.' };
+    if (room.players.size >= roomStore.maxPlayersFor(room)) {
+      return { ok: false, error: 'Room is full.' };
+    }
+    return { ok: true };
+  }
+
+  function attach(r, p, { emitSync = true } = {}) {
     clearTimeout(p.dropTimer);
     p.online = true;
-    const prevAccountId = socket.data?.accountId;
-    const prevSessionHash = socket.data?.sessionHash;
-    socket.data = { code: r.code, id: p.id };
-    if (prevAccountId && prevSessionHash) {
-      socket.data.accountId = prevAccountId;
-      socket.data.sessionHash = prevSessionHash;
-    }
+    socket.data ||= {};
+    socket.data.code = r.code;
+    socket.data.id = p.id;
+    delete socket.data.isTv;
     socket.join([r.code, p.id]);
     if (!r.players.has(r.hostId)) r.hostId = p.id;
-    socket.emit('draw:sync', r.strokes);
-    engine.sync(r);
+    if (emitSync) {
+      socket.emit('draw:sync', r.strokes);
+      engine.sync(r);
+    }
   }
 
   on('tv:open', ({ code }, ack) => {
     const clean = cleanRoomCode(code);
-    let r = clean ? roomStore.getRoom(clean) : null;
+    const existing = clean ? roomStore.getRoom(clean) : null;
+    const eligible = checkCanJoinSketchRush(existing ? { allowTvCode: existing.code } : {});
+    if (!eligible.ok) return ack({ error: eligible.error });
+    let r = existing;
     if (!r) {
       const nextCode = roomStore.generateCode();
       if (!nextCode) return ack({ error: 'Server room limit reached. Try again later.' });
       r = roomStore.createRoom(nextCode);
       if (!r) return ack({ error: 'Server room limit reached. Try again later.' });
     }
-    socket.data = { code: r.code };
+    socket.data ||= {};
+    socket.data.code = r.code;
+    socket.data.isTv = true;
+    delete socket.data.id;
     socket.join([r.code, r.code + ':tv']);
     ack({ code: r.code });
     socket.emit('draw:sync', r.strokes);
@@ -56,6 +109,8 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
   });
 
   on('player:join', async ({ code, name, avatar, frame, spectate }, ack) => {
+    const eligible = checkCanJoinSketchRush();
+    if (!eligible.ok) return ack({ error: eligible.error });
     const clean = cleanRoomCode(code);
     const r = clean ? roomStore.getRoom(clean) : null;
     const cleanedName = cleanName(name);
@@ -73,7 +128,10 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
         isSpectator: true,
       };
       r.spectators.set(sp.id, sp);
-      socket.data = { code: r.code, id: sp.id };
+      socket.data ||= {};
+      socket.data.code = r.code;
+      socket.data.id = sp.id;
+      delete socket.data.isTv;
       socket.join([r.code, sp.id]);
       ack({ playerId: sp.id, isSpectator: true });
       socket.emit('draw:sync', r.strokes);
@@ -91,10 +149,19 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
 
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = await getUserFromToken(rawCookieToken);
-    if (Number.isInteger(chosenAvatar) && [...r.players.values()].some(q => q.avatar === chosenAvatar)) {
+    const account = await resolveAccount(rawCookieToken);
+
+    // Synchronous final validation & atomic commit (no further await before ack)
+    const recheckMember = checkCanJoinSketchRush();
+    if (!recheckMember.ok) return ack({ error: recheckMember.error });
+    const liveRoom = roomStore.getRoom(clean);
+    if (!liveRoom || liveRoom !== r) return ack({ error: 'Room is no longer available.' });
+    const joinCheck = validateSketchRushPlayerJoin(liveRoom);
+    if (!joinCheck.ok) return ack({ error: joinCheck.error });
+    if (Number.isInteger(chosenAvatar) && [...liveRoom.players.values()].some(q => q.avatar === chosenAvatar)) {
       return ack({ error: 'That character was just taken. Pick another.' });
     }
+
     const sessionToken = generateSessionToken();
     const p = {
       id: randomUUID(),
@@ -106,26 +173,48 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
       score: 0,
       ready: false,
     };
-    r.players.set(p.id, p);
-    ack({ playerId: p.id, sessionToken });
-    attach(r, p);
+    liveRoom.players.set(p.id, p);
+    attach(liveRoom, p, { emitSync: false });
     bindSocketAuth(rawCookieToken, account);
+    ack({ playerId: p.id, sessionToken });
+    socket.emit('draw:sync', liveRoom.strokes);
+    engine.sync(liveRoom);
   });
 
   on('quick:join', async ({ name }, ack) => {
+    const eligible = checkCanJoinSketchRush();
+    if (!eligible.ok) return ack({ error: eligible.error });
     const cleanedName = cleanName(name);
     if (!cleanedName) return ack({ error: 'Enter your name.' });
-    let r = roomStore.findOpenPublicRoom(engine.online);
-    if (!r) {
-      const nextCode = roomStore.generateCode();
-      if (!nextCode) return ack({ error: 'Server room limit reached. Try again later.' });
-      r = roomStore.createRoom(nextCode, true);
-      if (!r) return ack({ error: 'Server room limit reached. Try again later.' });
-    }
+
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = await getUserFromToken(rawCookieToken);
-    const used = new Set([...r.players.values()].map(q => q.avatar));
+    const account = await resolveAccount(rawCookieToken);
+
+    // Synchronous bounded retry loop with no awaits between validation and commit
+    const recheckMember = checkCanJoinSketchRush();
+    if (!recheckMember.ok) return ack({ error: recheckMember.error });
+
+    let chosenRoom = null;
+    for (let attempt = 0; attempt < MAX_QUICK_JOIN_ATTEMPTS; attempt++) {
+      let candidate = roomStore.findOpenPublicRoom(engine.online);
+      if (!candidate) {
+        const nextCode = roomStore.generateCode();
+        if (!nextCode) return ack({ error: 'Server room limit reached. Try again later.' });
+        candidate = roomStore.createRoom(nextCode, true);
+        if (!candidate) return ack({ error: 'Server room limit reached. Try again later.' });
+      }
+      const live = roomStore.getRoom(candidate.code);
+      if (live === candidate && validateSketchRushPlayerJoin(live).ok) {
+        chosenRoom = live;
+        break;
+      }
+    }
+    if (!chosenRoom) {
+      return ack({ error: 'No open Quick Play room is available right now. Please try again.' });
+    }
+
+    const used = new Set([...chosenRoom.players.values()].map(q => q.avatar));
     const avatar = [...Array(AVATAR_COUNT).keys()].find(i => !used.has(i)) ?? 0;
     const sessionToken = generateSessionToken();
     const p = {
@@ -138,14 +227,16 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
       score: 0,
       ready: false,
     };
-    r.players.set(p.id, p);
-    attach(r, p);
+    chosenRoom.players.set(p.id, p);
+    attach(chosenRoom, p);
     bindSocketAuth(rawCookieToken, account);
-    ack({ code: r.code, playerId: p.id, sessionToken });
+    ack({ code: chosenRoom.code, playerId: p.id, sessionToken });
   });
 
   on('player:rejoin', async ({ code, playerId, sessionToken }, ack) => {
     const clean = cleanRoomCode(code);
+    const eligible = checkCanJoinSketchRush({ allowCode: clean, allowPlayerId: playerId });
+    if (!eligible.ok) return ack({ error: eligible.error });
     const r = clean ? roomStore.getRoom(clean) : null;
     const p = r?.players.get(playerId);
     if (!p || p.isBot) return ack({ error: 'Session expired. Join again.' });
@@ -155,15 +246,22 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     // Re-validate account session cookie on rejoin so stale sockets cannot keep revoked auth
     const cookies = parseCookies(socket.handshake?.headers?.cookie || '');
     const rawCookieToken = cookies[SESSION_COOKIE];
-    const account = await getUserFromToken(rawCookieToken);
+    const account = await resolveAccount(rawCookieToken);
+    const recheckMember = checkCanJoinSketchRush({ allowCode: clean, allowPlayerId: playerId });
+    if (!recheckMember.ok) return ack({ error: recheckMember.error });
+    if (roomStore.getRoom(clean) !== r || !r.players.has(playerId)) {
+      return ack({ error: 'Session expired. Join again.' });
+    }
     if (account && p.accountId && account.id === p.accountId) {
       bindSocketAuth(rawCookieToken, account);
     } else {
       p.accountId = account?.id || null;
       bindSocketAuth(rawCookieToken, account);
     }
+    attach(r, p, { emitSync: false });
     ack({ playerId });
-    attach(r, p);
+    socket.emit('draw:sync', r.strokes);
+    engine.sync(r);
   });
 
   on('player:ready', ({ ready }, ack) => {
@@ -230,7 +328,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
       r.spectators.delete(p.id);
       socket.leave(p.id);
       socket.leave(r.code);
-      socket.data = {};
+      clearSketchRushFields(socket);
       ack({ ok: true });
       engine.sync(r);
       return;
@@ -242,7 +340,7 @@ export function registerRoomHandlers({ io, socket, on, ctx, roomStore, engine, s
     if (r.hostId === p.id) r.hostId = engine.online(r).find(q => !q.isBot)?.id || null;
     socket.leave(p.id);
     socket.leave(r.code);
-    socket.data = {};
+    clearSketchRushFields(socket);
     ack({ ok: true });
     if (r.drawerId === p.id && r.phase === 'DRAWING') engine.reveal(r);
     else if (r.drawerId === p.id && r.phase === 'WORD_SELECTION') engine.nextTurn(r);

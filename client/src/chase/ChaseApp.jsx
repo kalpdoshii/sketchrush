@@ -13,8 +13,9 @@ import ClueTimeline from './components/ClueTimeline.jsx';
 import GameChat from './components/GameChat.jsx';
 import ChaseResults from './components/ChaseResults.jsx';
 
-export default function ChaseApp({ initialCode = '' }) {
+export default function ChaseApp({ initialCode = '', partyHandoff = null, onPartyBack = null }) {
   const chase = useChaseSocket();
+  const consumedHandoffRef = useRef(null);
   const [name, setName] = useState('');
   const [code, setCode] = useState(cleanCodeInput(initialCode));
   const [tab, setTab] = useState(initialCode ? 'join' : 'create');
@@ -24,6 +25,14 @@ export default function ChaseApp({ initialCode = '' }) {
   const [mobileTab, setMobileTab] = useState('map'); // 'map' | 'move' | 'abilities' | 'clues'
   const [unreadChat, setUnreadChat] = useState(false);
   const prevChatLen = useRef(0);
+
+  useEffect(() => {
+    if (!partyHandoff?.roomCode || !partyHandoff?.playerId || !partyHandoff?.sessionToken) return;
+    const key = partyHandoff.handoffId || `${partyHandoff.roomCode}:${partyHandoff.playerId}`;
+    if (consumedHandoffRef.current === key) return;
+    consumedHandoffRef.current = key;
+    chase.rejoinWithHandoff(partyHandoff);
+  }, [partyHandoff, chase.rejoinWithHandoff]);
 
   useEffect(() => {
     setSelectedNodeId(null);
@@ -77,9 +86,15 @@ export default function ChaseApp({ initialCode = '' }) {
       <header className="sticky top-0 z-20 border-b border-[#d8ccb8] bg-[#fffdf8]/95 backdrop-blur-sm px-4 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <a href="/" className="ci-btn-outline px-2.5 py-1 text-xs inline-flex items-center gap-1 shrink-0">
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Home
-            </a>
+            {onPartyBack ? (
+              <button type="button" onClick={onPartyBack} className="ci-btn-outline px-2.5 py-1 text-xs inline-flex items-center gap-1 shrink-0">
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Party
+              </button>
+            ) : (
+              <a href="/" className="ci-btn-outline px-2.5 py-1 text-xs inline-flex items-center gap-1 shrink-0">
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Home
+              </a>
+            )}
             <div className="min-w-0">
               <p className="font-extrabold text-sm sm:text-base leading-none text-[#14213d] flex items-center gap-1.5">
                 <Compass className="h-4 w-4 text-[#ea580c] shrink-0" aria-hidden="true" />

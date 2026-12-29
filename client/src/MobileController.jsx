@@ -19,8 +19,10 @@ const WORD_CATEGORIES = ['Animals', 'Food', 'Technology', 'Indian Culture', 'Cri
 const GLOW = 'border-orange-400 shadow-[0_0_14px_rgba(251,146,60,.95)]';
 const tool = on => `h-10 min-h-10 rounded-2xl border bg-white/10 hover:bg-white/15 active:scale-95 transition grid place-items-center text-sm font-bold ${on ? `${GLOW} bg-orange-500/25` : 'border-white/15'}`;
 
-export default function MobileController({ initialCode }) {
+export default function MobileController({ initialCode, partyHandoff = null, onPartyBack = null }) {
   const [s, setState] = useGame();
+  const consumedHandoffRef = useRef(null);
+  const partyCredsRef = useRef(null);
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(() => {
     try { return localStorage.getItem('sketchrush_name') || ''; }
@@ -110,13 +112,43 @@ export default function MobileController({ initialCode }) {
   const secs = useSeconds(s?.deadline);
   const turnKey = s ? `${s.round}-${s.turn}` : '';
 
+  useEffect(() => {
+    if (!partyHandoff?.roomCode || !partyHandoff?.playerId || !partyHandoff?.sessionToken) return;
+    const key = partyHandoff.handoffId || `${partyHandoff.roomCode}:${partyHandoff.playerId}`;
+    if (consumedHandoffRef.current === key) return;
+    consumedHandoffRef.current = key;
+    const creds = {
+      code: partyHandoff.roomCode,
+      playerId: partyHandoff.playerId,
+      sessionToken: partyHandoff.sessionToken,
+    };
+    partyCredsRef.current = creds;
+    setError('');
+    socket.emit('player:rejoin', creds, r => {
+      if (r?.error) {
+        partyCredsRef.current = null;
+        setState(null);
+        setError(r.error);
+      }
+    });
+  }, [partyHandoff]);
+
   useOnConnect(() => {
+    if (partyHandoff) {
+      const creds = partyCredsRef.current;
+      if (creds) {
+        socket.emit('player:rejoin', creds, r => {
+          if (r?.error) { partyCredsRef.current = null; setState(null); setError(r.error); }
+        });
+      }
+      return;
+    }
     const saved = JSON.parse(sessionStorage.getItem('player') || 'null');
     if (saved && (!initialCode || saved.code === initialCode))
       socket.emit('player:rejoin', saved, r => {
         if (r.error) { sessionStorage.removeItem('player'); setState(null); setError(r.error); }
       });
-  }, []);
+  }, [Boolean(partyHandoff)]);
   useEffect(() => {
     const onConnect = () => setSocketConnected(true);
     const onDisconnect = () => setSocketConnected(false);
