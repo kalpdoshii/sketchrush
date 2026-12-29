@@ -80,9 +80,12 @@ export function registerRoomHandlers({
     }
   }
 
-  on('tv:open', ({ code }, ack) => {
+  on('tv:open', ({ code, mustExist }, ack) => {
     const clean = cleanRoomCode(code);
     const existing = clean ? roomStore.getRoom(clean) : null;
+    if (mustExist && !existing) {
+      return ack({ error: 'Room not found or already closed.' });
+    }
     const eligible = checkCanJoinSketchRush(existing ? { allowTvCode: existing.code } : {});
     if (!eligible.ok) return ack({ error: eligible.error });
     let r = existing;

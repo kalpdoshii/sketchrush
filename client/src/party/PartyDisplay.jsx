@@ -255,7 +255,7 @@ export default function PartyDisplay({ code: initialCode = '' }) {
                   p.isHost ? 'border-amber-300/40 bg-amber-500/12' : 'border-white/12 bg-black/25'
                 }`}
               >
-                <Avatar index={p.avatar} size={48} />
+                <Avatar id={p.avatar} className="h-12 w-12" />
                 <div className="min-w-0 flex-1">
                   <p className="text-lg font-extrabold truncate">{p.name}</p>
                   <p className="text-xs font-bold text-white/60 inline-flex items-center gap-1.5">

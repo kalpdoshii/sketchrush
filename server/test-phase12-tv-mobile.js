@@ -122,7 +122,7 @@ async function run() {
     const j2 = await p2.call('party:join', { code: c.code, name: 'Bob', avatar: 2 });
 
     const start = await host.call('party:game:start', { gameId: 'sketchrush' });
-    assert.ok(start.ok && start.roomCode && start.displayRoute === '/tv');
+    assert.ok(start.ok && start.roomCode && start.displayRoute === `/tv/${start.roomCode}`);
     const srRoom = roomStore.getRoom(start.roomCode);
     assert.strictEqual(srRoom.players.size, 2, 'Both party participants must receive SketchRush seats');
 

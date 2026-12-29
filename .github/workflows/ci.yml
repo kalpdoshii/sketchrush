@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/sketchrush-2.0]
   pull_request:
     branches: [main]
 
@@ -21,36 +21,95 @@ jobs:
       - name: Install client dependencies
         working-directory: client
         run: npm ci
-      - name: Run server integration tests
-        working-directory: server
-        run: npm test
-      - name: Run database adapter tests
-        working-directory: server
-        run: node test-db-adapter.js
-      - name: Run Hall of Fame persistence tests
-        working-directory: server
-        run: node test-halloffame.js
-      - name: Run Phase 5 async API & DB tests
-        working-directory: server
-        run: node test-phase5.js
-      - name: Run Phase 7.2 reliability & cleanup tests
-        working-directory: server
-        run: node test-phase7-2.js
-      - name: Run CHASE INDIA Phase 1 unit tests
-        working-directory: server
-        run: node chase/test-phase1.js
-      - name: Run CHASE INDIA Phase 2 room & DB tests
-        working-directory: server
-        run: node chase/test-phase2.js
-      - name: Run CHASE INDIA Phase 4 ability unit tests
-        working-directory: server
-        run: node chase/test-phase4.js
-      - name: Run CHASE INDIA Phase 6.2 display tests
-        working-directory: server
-        run: node chase/test-phase6-2.js
-      - name: Run CHASE INDIA Phase 6.4 E2E tests
-        working-directory: server
-        run: node chase/test-phase6-4.js
       - name: Build client
         working-directory: client
+        timeout-minutes: 3
         run: npm run build
+      - name: Run server integration tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s npm test
+      - name: Run database adapter tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-db-adapter.js
+      - name: Run Hall of Fame persistence tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-halloffame.js
+      - name: Run Phase 4 gameplay verification tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase4.js
+      - name: Run Phase 5 async API & DB tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase5.js
+      - name: Run Phase 7.1 security & config tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase7-1.js
+      - name: Run Phase 7.2 reliability & cleanup tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase7-2.js
+      - name: Run Phase 7.4 production simulation & backup tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase7-4.js
+      - name: Run Phase 7.4A production verification tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase7-4a.js
+      - name: Run Phase 7.4B config validation tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase7-4b.js
+      - name: Run Phase 9 multiplayer reliability tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase9-reliability.js
+      - name: Run Phase 10 unified party tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase10-party.js
+      - name: Run Phase 11 party lobby tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase11-party-lobby.js
+      - name: Run Phase 12 TV & mobile controller tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase12-tv-mobile.js
+      - name: Run Phase 13 multiplayer reliability tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase13-multiplayer-reliability.js
+      - name: Run Phase 15 handoff & continuity tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase15-handoff-continuity.js
+      - name: Run Phase 16 stabilisation tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node test-phase16-stabilisation.js
+      - name: Run CHASE INDIA Phase 1 unit tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node chase/test-phase1.js
+      - name: Run CHASE INDIA Phase 2 room & DB tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node chase/test-phase2.js
+      - name: Run CHASE INDIA Phase 4 ability unit tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node chase/test-phase4.js
+      - name: Run CHASE INDIA Phase 6.2 display tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node chase/test-phase6-2.js
+      - name: Run CHASE INDIA Phase 6.4 E2E tests
+        working-directory: server
+        timeout-minutes: 2
+        run: timeout 60s node chase/test-phase6-4.js

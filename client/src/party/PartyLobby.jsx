@@ -152,7 +152,7 @@ export default function PartyLobby({
               {party.lastError || 'Returning everyone to the lobby…'}
             </p>
             {isHost && (
-              <Button variant="secondary" className="px-3.5 py-1.5 text-xs" onClick={onReturnToLobby} disabled={busy}>
+              <Button variant="secondary" className="px-3.5 py-1.5 text-xs" onClick={() => onReturnToLobby?.()} disabled={busy}>
                 Retry Return
               </Button>
             )}
@@ -177,7 +177,7 @@ export default function PartyLobby({
                   </Button>
                 )}
                 {isHost && (
-                  <Button variant="secondary" className="px-3.5 py-2 text-xs inline-flex items-center gap-1.5" onClick={onReturnToLobby} disabled={busy}>
+                  <Button variant="secondary" className="px-3.5 py-2 text-xs inline-flex items-center gap-1.5" onClick={() => onReturnToLobby?.()} disabled={busy}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" /> Return to Lobby
                   </Button>
                 )}
@@ -208,7 +208,7 @@ export default function PartyLobby({
                       p.isHost ? 'border-amber-300/35 bg-amber-500/10' : 'border-white/10 bg-black/20'
                     }`}
                   >
-                    <Avatar index={p.avatar} size={36} />
+                    <Avatar id={p.avatar} className="h-9 w-9" />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-extrabold truncate flex items-center gap-1.5">
                         <span>{p.name}</span>

@@ -111,7 +111,7 @@ export function createSketchRushAdapter({ roomStore, engine = null } = {}) {
       return {
         gameId: 'sketchrush',
         roomCode: room.code,
-        displayRoute: `/tv`,
+        displayRoute: `/tv/${room.code}`,
         partyId: party.id,
         startedAt: Date.now(),
         room,

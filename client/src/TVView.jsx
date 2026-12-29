@@ -8,8 +8,9 @@ import { isMuted, setMuted, unlockAudio, playTick, playPop, playStart, playCorre
 
 const TOTAL = { WORD_SELECTION: 12, DRAWING: 60, ART_VOTE: 12, SPY_VOTE: 10, RELAY_DRAW: 35, RELAY_GUESS: 20, RELAY_REVEAL: 20, COPYCAT_MEMORIZE: 5, COPYCAT_DRAW: 25, COPYCAT_REVEAL: 8 };
 
-export default function TVView() {
+export default function TVView({ initialCode = '' }) {
   const [s] = useGame();
+  const [tvError, setTvError] = useState('');
   const [muted, setMuteUI] = useState(isMuted);
   const [musicOff, setMusicUI] = useState(isMusicMuted);
   const [reacts, setReacts] = useState([]);
@@ -30,8 +31,18 @@ export default function TVView() {
   const prevScores = useRef(new Map());
   const prev = useRef({ phase: null, correct: 0, players: 0, sec: null, round: 0, sab: null });
   const ms = useMsLeft(s?.deadline);
-  useOnConnect(() => socket.emit('tv:open', { code: sessionStorage.getItem('tvCode') },
-    ({ code }) => sessionStorage.setItem('tvCode', code)), []);
+  useOnConnect(() => {
+    const requested = initialCode ? initialCode.trim().toUpperCase() : '';
+    const payload = requested ? { code: requested, mustExist: true } : { code: sessionStorage.getItem('tvCode') };
+    setTvError('');
+    socket.emit('tv:open', payload, res => {
+      if (res?.error) {
+        setTvError(res.error);
+        return;
+      }
+      if (res?.code && !requested) sessionStorage.setItem('tvCode', res.code);
+    });
+  }, [initialCode]);
 
   useEffect(() => {
     const onReact = r => {
@@ -140,6 +151,18 @@ export default function TVView() {
     }
   }, [s?.players]);
 
+  if (tvError) return (
+    <main className="min-h-dvh grid place-items-center p-6 text-center">
+      <div className="glass max-w-md w-full p-8 space-y-4">
+        <h1 className="text-2xl font-extrabold text-rose-300">Room Unavailable</h1>
+        <p className="text-sm text-white/75">{tvError}</p>
+        <div className="flex flex-wrap justify-center gap-3 pt-2">
+          <a href="/party" className="btn px-4 py-2 text-sm">Back to Party</a>
+          <a href="/tv" className="rounded-xl border border-white/20 bg-white/10 hover:bg-white/15 px-4 py-2 text-sm font-bold transition">Create New TV Room</a>
+        </div>
+      </div>
+    </main>
+  );
   if (!s) return <p className="p-10 text-3xl">Connecting to server…</p>;
 
   const total = s.phase === 'DRAWING' ? (s.suddenDeath ? 20 : s.speedMode ? 25 : s.blitz ? 30 : 60) : TOTAL[s.phase];

@@ -247,7 +247,7 @@ export default function App() {
       Loading SketchRush…
     </main>
   );
-  if (page === 'tv') return <Suspense fallback={fallback}><TVView /><Analytics /></Suspense>;
+  if (page === 'tv') return <Suspense fallback={fallback}><TVView initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   if (page === 'play') return <Suspense fallback={fallback}><MobileController initialCode={(code || '').toUpperCase()} /><Analytics /></Suspense>;
   if (page === 'hub') return <Suspense fallback={fallback}><PlayerHub /><Analytics /></Suspense>;
   if (page === 'party' && code === 'display') {

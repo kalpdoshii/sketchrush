@@ -179,8 +179,13 @@ export function usePartySocket() {
   const closeParty = useCallback(() => emitWithAck('party:close', {}), [emitWithAck]);
   const listGames = useCallback(() => emitWithAck('party:games:list', {}), [emitWithAck]);
   const selectGame = useCallback(gameId => emitWithAck('party:game:select', { gameId }), [emitWithAck]);
-  const startGame = useCallback((gameId, idempotencyKey) => emitWithAck('party:game:start', { ...(gameId ? { gameId } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) }), [emitWithAck]);
-  const returnToLobby = useCallback(idempotencyKey => emitWithAck('party:game:return', idempotencyKey ? { idempotencyKey } : {}), [emitWithAck]);
+  const startGame = useCallback((gameId, idempotencyKey) => emitWithAck('party:game:start', {
+    ...(typeof gameId === 'string' && gameId ? { gameId } : {}),
+    ...(typeof idempotencyKey === 'string' && idempotencyKey.trim() ? { idempotencyKey: idempotencyKey.trim() } : {}),
+  }), [emitWithAck]);
+  const returnToLobby = useCallback(idempotencyKey => emitWithAck('party:game:return',
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? { idempotencyKey: idempotencyKey.trim() } : {}
+  ), [emitWithAck]);
   const requestHandoff = useCallback(() => emitWithAck('party:controller:handoff', {}), [emitWithAck]);
   const approveDisplay = useCallback(pairingCode => emitWithAck('party:display:pair:approve', { pairingCode }), [emitWithAck]);
   const revokeDisplay = useCallback(displayId => emitWithAck('party:display:revoke', { displayId }), [emitWithAck]);

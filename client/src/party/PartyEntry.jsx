@@ -108,7 +108,7 @@ export default function PartyEntry({
                       : 'border-white/10 bg-white/5 hover:bg-white/10'
                   }`}
                 >
-                  <Avatar index={idx} size={34} />
+                  <Avatar id={idx} className="h-9 w-9" />
                 </button>
               ))}
             </div>

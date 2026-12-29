@@ -171,8 +171,23 @@ try {
   assert.equal((await emit(p1, 'room:lock', { locked: false })).locked, false, 'Host can unlock the room');
 
   const kickedEv = new Promise(resolve => spectator.once('kicked', resolve));
+  const tempIdP = new Promise((res, rej) => {
+    const timer = setTimeout(() => {
+      p1.off('state:sync', onSync);
+      rej(new Error('Timeout waiting for TempGuest state:sync'));
+    }, 5000);
+    const onSync = st => {
+      const id = st?.players?.find(q => q.name === 'TempGuest')?.id;
+      if (id) {
+        clearTimeout(timer);
+        p1.off('state:sync', onSync);
+        res(id);
+      }
+    };
+    p1.on('state:sync', onSync);
+  });
   await emit(spectator, 'player:join', { code, name: 'TempGuest', avatar: 5 });
-  const tempId = await new Promise(res => p1.once('state:sync', st => res(st.players.find(q => q.name === 'TempGuest')?.id)));
+  const tempId = await tempIdP;
   assert.ok((await emit(p1, 'player:kick', { targetId: tempId })).ok, 'Host can kick a player');
   await kickedEv;
 
